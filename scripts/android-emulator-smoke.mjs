@@ -303,16 +303,42 @@ try {
   // and the Chrome profile preference. Keep both mechanisms explicit and verify
   // the persisted preference before waiting for the abstract DevTools socket.
   try {
-    const preferencesPath = '/data/data/com.android.chrome/app_chrome/Default/Preferences';
-    await waitFor(() => {
-      try {
-        return adb(['shell', 'sh', '-c', `test -s ${preferencesPath} && echo ready`]) === 'ready';
-      } catch {
-        return null;
-      }
-    }, 'Chrome profile preferences after first launch', 30_000, 500);
+    const packageDump = adb(['shell', 'dumpsys', 'package', 'com.android.chrome']);
+    const dataDir = packageDump.match(/dataDir=([^\\s]+)/)?.[1];
+    assert.ok(dataDir, 'Package Manager must report Chrome dataDir before editing its profile');
 
+    // Close Chrome first so its first-run profile is flushed to disk, then
+    // discover the real Preferences file under the package-reported dataDir.
     adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
+    let preferencePaths;
+    try {
+      preferencePaths = await waitFor(() => {
+        try {
+          const output = adb(['shell', 'sh', '-c',
+            `find "${dataDir}" -maxdepth 9 -type f -name Preferences -print 2>/dev/null`]);
+          const matches = output.split('\\n').map((value) => value.trim()).filter((value) => (
+            value.startsWith(`${dataDir}/app_chrome/`) && value.endsWith('/Preferences')
+          ));
+          return matches.length > 0 ? matches : null;
+        } catch {
+          return null;
+        }
+      }, 'Chrome profile Preferences file under its reported dataDir', 30_000, 1_000);
+    } catch (error) {
+      const diagnostics = [];
+      for (const directory of [dataDir, `${dataDir}/app_chrome`, `${dataDir}/app_chrome/Default`]) {
+        try {
+          diagnostics.push(`${directory}:\\n${adb(['shell', 'ls', '-la', directory])}`);
+        } catch (cause) {
+          diagnostics.push(`${directory}: ${cause.message}`);
+        }
+      }
+      throw new Error(`${error.message}; Chrome dataDir=${dataDir}; profile diagnostics:\\n${diagnostics.join('\\n')}`);
+    }
+
+    const defaultPreferencesPath = `${dataDir}/app_chrome/Default/Preferences`;
+    const preferencesPath = preferencePaths.find((value) => value === defaultPreferencesPath) || preferencePaths[0];
+    console.log('Chrome profile Preferences discovered: ' + preferencesPath);
     const preferences = JSON.parse(adb(['shell', 'cat', preferencesPath]));
     const previousRemoteEnabled = preferences.devtools?.remote_enabled === true;
     preferences.devtools = { ...(preferences.devtools || {}), remote_enabled: true };
