@@ -311,16 +311,25 @@ try {
     // discover the real Preferences file under the package-reported dataDir.
     adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
     const preferencesPath = `${dataDir}/app_chrome/Default/Preferences`;
-    await waitFor(() => {
+    const profileListing = await waitFor(() => {
       try {
-        return adb(['shell', 'stat', '-c', '%s', preferencesPath]);
+        return adb(['shell', 'ls', '-ln', preferencesPath]);
       } catch {
         return null;
       }
     }, 'Chrome Preferences exists at dataDir-derived default path', 30_000, 500);
-    const profileMetadata = adb(['shell', 'stat', '-c', '%u:%g:%a:%s', preferencesPath]).split(':');
-    const [profileUid, profileGid, profileMode, profileSize] = profileMetadata;
+    // Android's toybox stat does not consistently support GNU stat's -c
+    // format option. Parse the portable ls -ln output instead.
+    const profileFields = profileListing.trim().split(/\\s+/);
+    assert.ok(profileFields.length >= 6 && profileFields[0].startsWith('-'),
+      'Chrome Preferences metadata must be readable from ls -ln');
+    const [profilePermissions, , profileUid, profileGid, profileSize] = profileFields;
     assert.ok(Number(profileSize) > 0, 'Chrome Preferences file is non-empty');
+    const permissionDigits = [profilePermissions.slice(1, 4), profilePermissions.slice(4, 7), profilePermissions.slice(7, 10)]
+      .map((permissions) => (permissions[0] === 'r' ? 4 : 0)
+        + (permissions[1] === 'w' ? 2 : 0)
+        + (permissions[2] === 'x' || permissions[2] === 's' || permissions[2] === 't' ? 1 : 0));
+    const profileMode = permissionDigits.join('');
     const profileOwner = `${profileUid}:${profileGid}`;
     console.log(`Chrome profile Preferences found at ${preferencesPath} (size=${profileSize}, owner=${profileOwner}, mode=${profileMode})`);
     const preferences = JSON.parse(adb(['shell', 'cat', preferencesPath]));
