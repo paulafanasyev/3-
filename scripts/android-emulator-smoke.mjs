@@ -238,6 +238,25 @@ try {
   let chromeFirstRunComplete = false;
   for (let attempt = 0; attempt < 12; attempt += 1) {
     const activity = adb(['shell', 'dumpsys', 'activity', 'activities']);
+    const visibleNodes = chromeUiNodes();
+    const notificationPrompt = visibleNodes.some((entry) => /Chrome notifications make things easier/i.test(entry));
+    if (notificationPrompt) {
+      // Newer Chrome versions can show this modal after FirstRunActivity has
+      // already finished. Dismiss only the positively identified notification
+      // prompt; otherwise the modal can sit above the tab and block CDP startup.
+      const dismissed = await tapChromeFirstRunButton(
+        /no thanks|negative_button/i,
+        'Dismiss Chrome notifications prompt',
+        3_000,
+      );
+      if (!dismissed) {
+        throw new Error('Chrome notification prompt is visible but its No thanks action could not be tapped. UI nodes:\\n'
+          + visibleNodes.join('\\n'));
+      }
+      await sleep(750);
+      continue;
+    }
+
     if (!/FirstRunActivity/.test(activity)) {
       chromeFirstRunComplete = true;
       break;
