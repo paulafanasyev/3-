@@ -205,7 +205,17 @@ try {
   adb(['shell', 'settings', 'put', 'global', 'adb_enabled', '1']);
   adb(['root']);
   await waitFor(() => adb(['get-state']) === 'device', 'ADB root reconnection', 30_000, 500);
-  adb(['shell', 'sh', '-c', 'echo "chrome --enable-remote-debugging --disable-fre --no-default-browser-check --no-first-run" > /data/local/chrome-command-line']);
+  const selinuxMode = adb(['shell', 'getenforce']).trim();
+  if (selinuxMode === 'Enforcing') {
+    // Chromium Telemetry temporarily disables SELinux so Chrome can read the
+    // protected /data/local/chrome-command-line file on Android N+.
+    adb(['shell', 'setenforce', '0']);
+    pass('SELinux temporarily permissive for Chrome command-line startup');
+  }
+  const chromeCommandLine = 'chrome --enable-remote-debugging --disable-fre --no-default-browser-check --no-first-run';
+  adb(['shell', 'sh', '-c', `printf '%s\\n' '${chromeCommandLine}' > /data/local/chrome-command-line`]);
+  const storedCommandLine = adb(['shell', 'cat', '/data/local/chrome-command-line']).trim();
+  assert.equal(storedCommandLine, chromeCommandLine, 'Chrome command-line flags are written to the supported path');
   adb(['shell', 'am', 'set-debug-app', '--persistent', 'com.android.chrome']);
   adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
   const launch = adb(['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', `${BASE}/kupol`, '-p', 'com.android.chrome']);
@@ -270,24 +280,31 @@ try {
   // Chromium's Android Telemetry backend uses /data/local/chrome-command-line
   // and --enable-remote-debugging on a userdebug image. Keep the socket check
   // strict; a missing endpoint must fail the Android gate.
-  await waitFor(() => {
-    const activity = adb(['shell', 'dumpsys', 'activity', 'activities']);
-    const ps = adb(['shell', 'ps', '-A']);
-    const sockets = adb(['shell', 'sh', '-c', "cat /proc/net/unix | grep -i devtools_remote || true"]);
-    if (!/FirstRunActivity/.test(activity) && ps.includes('com.android.chrome') && sockets.includes('devtools_remote')) {
-      pass('Chrome remote debugging enabled; DevTools socket available');
-      console.log('Chrome activity ready; DevTools socket: ' + sockets.replace(/\s+/g, ' ').slice(0, 500));
-      return sockets;
+  try {
+    await waitFor(() => {
+      const activity = adb(['shell', 'dumpsys', 'activity', 'activities']);
+      const ps = adb(['shell', 'ps', '-A']);
+      const sockets = adb(['shell', 'sh', '-c', "cat /proc/net/unix | grep -i devtools_remote || true"]);
+      if (!/FirstRunActivity/.test(activity) && ps.includes('com.android.chrome') && sockets.includes('devtools_remote')) {
+        pass('Chrome remote debugging enabled; DevTools socket available');
+        console.log('Chrome activity ready; DevTools socket: ' + sockets.replace(/\s+/g, ' ').slice(0, 500));
+        return sockets;
+      }
+      return null;
+    }, 'Chrome Android DevTools socket after first-run setup', 60_000, 1_000).catch((error) => {
+      const ps = adb(['shell', 'ps', '-A']).split('\n').filter((line) => /com\.android\.chrome|org\.chromium/i.test(line)).slice(-12).join('\n');
+      const sockets = adb(['shell', 'sh', '-c', "cat /proc/net/unix | grep -i devtools_remote || true"]);
+      const activity = adb(['shell', 'dumpsys', 'activity', 'activities']).split('Hist #')[0].slice(0, 1_000);
+      const ui = chromeUiNodes().slice(0, 30).join('\n');
+      const logcat = adb(['logcat', '-d', '-t', '500']).split('\n').filter((line) => /chrom(e|ium)|devtools|crash|fatal/i.test(line)).slice(-40).join('\n');
+      throw new Error(error.message + '\nChrome processes=\n' + (ps || 'none') + '\nDevTools sockets=' + (sockets || 'none') + '\nActivity snapshot=\n' + activity + '\nChrome UI=\n' + ui + '\nChrome logcat=\n' + logcat);
+    });
+  } finally {
+    if (selinuxMode === 'Enforcing') {
+      adb(['shell', 'setenforce', '1']);
+      pass('SELinux enforcement restored after Chrome command-line startup');
     }
-    return null;
-  }, 'Chrome Android DevTools socket after first-run setup', 60_000, 1_000).catch((error) => {
-    const ps = adb(['shell', 'ps', '-A']).split('\n').filter((line) => /com\.android\.chrome|org\.chromium/i.test(line)).slice(-12).join('\n');
-    const sockets = adb(['shell', 'sh', '-c', "cat /proc/net/unix | grep -i devtools_remote || true"]);
-    const activity = adb(['shell', 'dumpsys', 'activity', 'activities']).split('Hist #')[0].slice(0, 1_000);
-    const ui = chromeUiNodes().slice(0, 30).join('\n');
-    const logcat = adb(['logcat', '-d', '-t', '500']).split('\n').filter((line) => /chrom(e|ium)|devtools|crash|fatal/i.test(line)).slice(-40).join('\n');
-    throw new Error(error.message + '\nChrome processes=\n' + (ps || 'none') + '\nDevTools sockets=' + (sockets || 'none') + '\nActivity snapshot=\n' + activity + '\nChrome UI=\n' + ui + '\nChrome logcat=\n' + logcat);
-  });
+  }
 
   try { adb(['forward', '--remove', 'tcp:9222']); } catch { /* no previous forward */ }
   adb(['forward', 'tcp:9222', 'localabstract:chrome_devtools_remote']);
