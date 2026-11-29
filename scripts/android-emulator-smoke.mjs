@@ -205,7 +205,7 @@ try {
   adb(['shell', 'settings', 'put', 'global', 'adb_enabled', '1']);
   adb(['root']);
   await waitFor(() => adb(['get-state']) === 'device', 'ADB root reconnection', 30_000, 500);
-  adb(['shell', 'sh', '-c', 'echo "chrome --enable-remote-debugging --disable-fre --no-default-browser-check --no-first-run" > /data/local/tmp/chrome-command-line']);
+  adb(['shell', 'sh', '-c', 'echo "chrome --enable-remote-debugging --disable-fre --no-default-browser-check --no-first-run" > /data/local/chrome-command-line']);
   adb(['shell', 'am', 'set-debug-app', '--persistent', 'com.android.chrome']);
   adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
   const launch = adb(['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', `${BASE}/kupol`, '-p', 'com.android.chrome']);
@@ -267,15 +267,15 @@ try {
     );
   }
 
-  // Current Play Store Chrome exposes its DevTools socket through ADB once
-  // Android USB debugging is enabled. The legacy Chrome Settings > Developer
-  // tools > USB Web debugging screen is absent from current stable builds.
+  // Chromium's Android Telemetry backend uses /data/local/chrome-command-line
+  // and --enable-remote-debugging on a userdebug image. Keep the socket check
+  // strict; a missing endpoint must fail the Android gate.
   await waitFor(() => {
     const activity = adb(['shell', 'dumpsys', 'activity', 'activities']);
     const ps = adb(['shell', 'ps', '-A']);
     const sockets = adb(['shell', 'sh', '-c', "cat /proc/net/unix | grep -i devtools_remote || true"]);
     if (!/FirstRunActivity/.test(activity) && ps.includes('com.android.chrome') && sockets.includes('devtools_remote')) {
-      pass('Chrome USB Web debugging enabled; DevTools socket available');
+      pass('Chrome remote debugging enabled; DevTools socket available');
       console.log('Chrome activity ready; DevTools socket: ' + sockets.replace(/\s+/g, ' ').slice(0, 500));
       return sockets;
     }
