@@ -186,31 +186,39 @@ try {
   pass(`Android emulator booted (API ${sdk})`);
 
   const chromePackage = adb(['shell', 'pm', 'path', 'com.android.chrome'], { encoding: 'utf8' });
-  assert.match(chromePackage, /package:/, 'Google Chrome must be installed in the Google Play emulator image');
+  assert.match(chromePackage, /package:/, 'Google Chrome must be installed in the Google APIs userdebug emulator image');
   pass('Google Chrome package is installed');
 
   adb(['shell', 'wm', 'size', '1080x2400']);
   adb(['shell', 'wm', 'density', '480']);
   adb(['shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0']);
   adb(['shell', 'settings', 'put', 'system', 'user_rotation', '0']);
-  // Chrome exposes the localabstract DevTools socket only after its process is
-  // started. Enable the emulator's developer settings, launch the target tab,
-  // wait for that socket, and only then create the host-side ADB forward.
+  // Play Store emulator images are release-signed and cannot expose the
+  // protected Chrome command-line file needed for remote debugging. Require
+  // the Google APIs userdebug image, then enable Chromium's CDP switch before
+  // the browser process starts.
+  const buildType = adb(['shell', 'getprop', 'ro.build.type']);
+  const debuggable = adb(['shell', 'getprop', 'ro.debuggable']);
+  assert.equal(debuggable, '1', `Chrome CDP requires a userdebug emulator image (buildType=${buildType}, ro.debuggable=${debuggable})`);
+  pass(`Android emulator image is debuggable (${buildType}, ro.debuggable=${debuggable})`);
   adb(['shell', 'settings', 'put', 'global', 'development_settings_enabled', '1']);
   adb(['shell', 'settings', 'put', 'global', 'adb_enabled', '1']);
+  adb(['root']);
+  await waitFor(() => adb(['get-state']) === 'device', 'ADB root reconnection', 30_000, 500);
+  adb(['shell', 'sh', '-c', 'echo "chrome --enable-remote-debugging --disable-fre --no-default-browser-check --no-first-run" > /data/local/tmp/chrome-command-line']);
+  adb(['shell', 'am', 'set-debug-app', '--persistent', 'com.android.chrome']);
   adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
   const launch = adb(['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', `${BASE}/kupol`, '-p', 'com.android.chrome']);
   console.log(`Chrome launch result: ${launch.replace(/\s+/g, ' ').slice(0, 500)}`);
 
-  // Pixel Launcher can ANR on a cold Google Play AVD while Chrome starts.
+  // Pixel Launcher can ANR on a cold Google APIs AVD while Chrome starts.
   // The launcher is not needed for browser QA; dismiss its system ANR dialog
   // and stop the launcher process so it cannot block Chrome's first-run UI.
   dismissPixelLauncherAnr();
 
-  // Complete the browser's one-time native welcome/sign-in flow. On a fresh
-  // Google Play emulator image it blocks the deep-link URL and DevTools socket.
+  // Complete any remaining native welcome/sign-in UI before gameplay.
   // Continue without adding a Google account.
-  // Chrome Play Store images may land directly on the welcome page where
+  // Fresh Chrome images may land directly on the welcome page where
   // "Use without an account" is the primary dismissal action (there is no
   // "Accept & continue" button on that screen). Handle both variants and any
   // subsequent sync prompt before waiting for the DevTools socket.
