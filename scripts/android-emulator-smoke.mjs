@@ -313,20 +313,23 @@ try {
     const preferencesPath = `${dataDir}/app_chrome/Default/Preferences`;
     await waitFor(() => {
       try {
-        return adb(['shell', 'sh', '-c', `test -s "${preferencesPath}" && echo ready`]) === 'ready';
+        return adb(['shell', 'stat', '-c', '%s', preferencesPath]);
       } catch {
         return null;
       }
     }, 'Chrome Preferences exists at dataDir-derived default path', 30_000, 500);
-    console.log('Chrome profile Preferences found at ' + preferencesPath);
+    const profileMetadata = adb(['shell', 'stat', '-c', '%u:%g:%a:%s', preferencesPath]).split(':');
+    const [profileUid, profileGid, profileMode, profileSize] = profileMetadata;
+    assert.ok(Number(profileSize) > 0, 'Chrome Preferences file is non-empty');
+    const profileOwner = `${profileUid}:${profileGid}`;
+    console.log(`Chrome profile Preferences found at ${preferencesPath} (size=${profileSize}, owner=${profileOwner}, mode=${profileMode})`);
     const preferences = JSON.parse(adb(['shell', 'cat', preferencesPath]));
     const previousRemoteEnabled = preferences.devtools?.remote_enabled === true;
     preferences.devtools = { ...(preferences.devtools || {}), remote_enabled: true };
 
     // Preserve the original profile file's ownership and mode when replacing
     // it. This keeps the profile readable by Chrome after the root ADB write.
-    const profileOwner = adb(['shell', 'stat', '-c', '%u:%g', preferencesPath]);
-    const profileMode = adb(['shell', 'stat', '-c', '%a', preferencesPath]);
+    // Preserve the metadata read above when replacing the existing file.
     const localPreferencesPath = 'artifacts/chrome-preferences.json';
     const temporaryPreferencesPath = preferencesPath + '.kupol-tmp';
     writeFileSync(localPreferencesPath, JSON.stringify(preferences), 'utf8');
