@@ -304,7 +304,7 @@ try {
   // the persisted preference before waiting for the abstract DevTools socket.
   try {
     const packageDump = adb(['shell', 'dumpsys', 'package', 'com.android.chrome']);
-    const dataDir = packageDump.match(/dataDir=([^\\s]+)/)?.[1];
+    const dataDir = packageDump.match(/dataDir=([^\s]+)/)?.[1];
     assert.ok(dataDir, 'Package Manager must report Chrome dataDir before editing its profile');
 
     // Close Chrome first so its first-run profile is flushed to disk, then
@@ -316,7 +316,7 @@ try {
         try {
           const output = adb(['shell', 'sh', '-c',
             `find "${dataDir}" -maxdepth 9 -type f -name Preferences -print 2>/dev/null`]);
-          const matches = output.split('\\n').map((value) => value.trim()).filter((value) => (
+          const matches = output.split('\n').map((value) => value.trim()).filter((value) => (
             value.startsWith(`${dataDir}/app_chrome/`) && value.endsWith('/Preferences')
           ));
           return matches.length > 0 ? matches : null;
@@ -328,12 +328,12 @@ try {
       const diagnostics = [];
       for (const directory of [dataDir, `${dataDir}/app_chrome`, `${dataDir}/app_chrome/Default`]) {
         try {
-          diagnostics.push(`${directory}:\\n${adb(['shell', 'ls', '-la', directory])}`);
+          diagnostics.push(`${directory}:\n${adb(['shell', 'ls', '-la', directory])}`);
         } catch (cause) {
           diagnostics.push(`${directory}: ${cause.message}`);
         }
       }
-      throw new Error(`${error.message}; Chrome dataDir=${dataDir}; profile diagnostics:\\n${diagnostics.join('\\n')}`);
+      throw new Error(`${error.message}; Chrome dataDir=${dataDir}; profile diagnostics:\n${diagnostics.join('\n')}`);
     }
 
     const defaultPreferencesPath = `${dataDir}/app_chrome/Default/Preferences`;
