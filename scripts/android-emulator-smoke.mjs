@@ -212,7 +212,7 @@ try {
     adb(['shell', 'setenforce', '0']);
     pass('SELinux temporarily permissive for Chrome command-line startup');
   }
-  const chromeCommandLine = 'chrome --remote-debugging-port=9222 --disable-fre --no-default-browser-check --no-first-run';
+  const chromeCommandLine = 'chrome --enable-remote-debugging --remote-debugging-port=9222 --disable-fre --no-default-browser-check --no-first-run';
   const localChromeCommandLine = 'artifacts/chrome-command-line';
   writeFileSync(localChromeCommandLine, chromeCommandLine, 'utf8');
   adb(['push', localChromeCommandLine, '/data/local/chrome-command-line']);
@@ -299,10 +299,44 @@ try {
     );
   }
 
-  // Chromium's Android Telemetry backend uses /data/local/chrome-command-line
-  // and --enable-remote-debugging on a userdebug image. Keep the socket check
-  // strict; a missing endpoint must fail the Android gate.
+  // Chromium Telemetry enables remote debugging both through startup flags
+  // and the Chrome profile preference. Keep both mechanisms explicit and verify
+  // the persisted preference before waiting for the abstract DevTools socket.
   try {
+    const preferencesPath = '/data/data/com.android.chrome/app_chrome/Default/Preferences';
+    await waitFor(() => {
+      try {
+        return adb(['shell', 'sh', '-c', `test -s ${preferencesPath} && echo ready`]) === 'ready';
+      } catch {
+        return null;
+      }
+    }, 'Chrome profile preferences after first launch', 30_000, 500);
+
+    adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
+    const preferences = JSON.parse(adb(['shell', 'cat', preferencesPath]));
+    const previousRemoteEnabled = preferences.devtools?.remote_enabled === true;
+    preferences.devtools = { ...(preferences.devtools || {}), remote_enabled: true };
+
+    // Preserve the original profile file's ownership and mode when replacing
+    // it. This keeps the profile readable by Chrome after the root ADB write.
+    const profileOwner = adb(['shell', 'stat', '-c', '%u:%g', preferencesPath]);
+    const profileMode = adb(['shell', 'stat', '-c', '%a', preferencesPath]);
+    const localPreferencesPath = 'artifacts/chrome-preferences.json';
+    const temporaryPreferencesPath = preferencesPath + '.kupol-tmp';
+    writeFileSync(localPreferencesPath, JSON.stringify(preferences), 'utf8');
+    adb(['push', localPreferencesPath, temporaryPreferencesPath]);
+    adb(['shell', 'chown', profileOwner, temporaryPreferencesPath]);
+    adb(['shell', 'chmod', profileMode, temporaryPreferencesPath]);
+    adb(['shell', 'mv', temporaryPreferencesPath, preferencesPath]);
+
+    const persistedPreferences = JSON.parse(adb(['shell', 'cat', preferencesPath]));
+    assert.equal(persistedPreferences.devtools?.remote_enabled, true,
+      'Chrome profile enables DevTools remote debugging');
+    pass(`Chrome DevTools preference persisted (previous remote_enabled=${previousRemoteEnabled})`);
+
+    const restart = adb(['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', `${BASE}/kupol`, '-p', 'com.android.chrome']);
+    console.log(`Chrome restart after DevTools preference: ${restart.replace(/\\s+/g, ' ').slice(0, 500)}`);
+
     await waitFor(() => {
       const activity = adb(['shell', 'dumpsys', 'activity', 'activities']);
       const ps = adb(['shell', 'ps', '-A']);
