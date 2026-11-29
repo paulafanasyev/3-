@@ -213,7 +213,7 @@ try {
     pass('SELinux temporarily permissive for Chrome command-line startup');
   }
   const chromeCommandLine = 'chrome --enable-remote-debugging --disable-fre --no-default-browser-check --no-first-run';
-  adb(['shell', 'sh', '-c', `printf '%s\\n' '${chromeCommandLine}' > /data/local/chrome-command-line`]);
+  adb(['shell', 'sh', '-c', `echo "${chromeCommandLine}" > /data/local/chrome-command-line`]);
   const storedCommandLine = adb(['shell', 'cat', '/data/local/chrome-command-line']).trim();
   assert.equal(storedCommandLine, chromeCommandLine, 'Chrome command-line flags are written to the supported path');
   adb(['shell', 'am', 'set-debug-app', '--persistent', 'com.android.chrome']);
