@@ -101,82 +101,6 @@ function findChromeUiNode(pattern) {
   }) || null;
 }
 
-function tapChromeUiNode(node, label) {
-  const bounds = node?.match(/\bbounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
-  if (!bounds) throw new Error('Chrome UI node has no parsable bounds (' + label + '): ' + (node || 'not found'));
-  const x = Math.round((Number(bounds[1]) + Number(bounds[3])) / 2);
-  const y = Math.round((Number(bounds[2]) + Number(bounds[4])) / 2);
-  console.log('Chrome UI tap "' + label + '" at ' + x + ',' + y + ': ' + node);
-  adb(['shell', 'input', 'tap', String(x), String(y)]);
-}
-
-async function findChromeSettingsNode(pattern, label, timeoutMs = 20_000) {
-  let attempts = 0;
-  let lastNodes = [];
-  try {
-    return await waitFor(() => {
-      lastNodes = chromeUiNodes();
-      const node = lastNodes.find((entry) => {
-        const text = entry.match(/\btext="([^"]*)"/)?.[1] || '';
-        const description = entry.match(/\bcontent-desc="([^"]*)"/)?.[1] || '';
-        const resourceId = entry.match(/\bresource-id="([^"]*)"/)?.[1] || '';
-        const visible = !/\bvisible-to-user="false"/.test(entry);
-        return visible && pattern.test(text + ' ' + description + ' ' + resourceId);
-      });
-      attempts += 1;
-      if (!node && attempts % 2 === 0) {
-        adb(['shell', 'input', 'swipe', '540', '2050', '540', '700', '450']);
-      }
-      return node || null;
-    }, label, timeoutMs, 400);
-  } catch (error) {
-    throw new Error(error.message + '\nChrome Settings UI while searching for "' + label + '":\n' + lastNodes.join('\n') + '\nLast UI dump error: ' + (lastChromeUiDumpError || 'none'));
-  }
-}
-
-async function dismissChromeOptionalPrompts() {
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const noThanks = findChromeUiNode(/no thanks|not now|maybe later/i);
-    if (!noThanks) break;
-    tapChromeUiNode(noThanks, 'Dismiss optional Chrome prompt');
-    pass('Dismissed optional Chrome prompt with No thanks');
-    await sleep(800);
-  }
-}
-
-async function enableChromeUsbWebDebugging() {
-  await dismissChromeOptionalPrompts();
-
-  // Navigate through Chrome's visible menu. Sending chrome:// URLs as Android
-  // VIEW intents can leave the current page unchanged on Play Store builds.
-  const menu = await findChromeSettingsNode(/com\.android\.chrome:id\/menu_button/, 'Chrome toolbar menu', 10_000);
-  tapChromeUiNode(menu, 'Chrome menu');
-  const settings = await findChromeSettingsNode(/\bSettings\b/i, 'Chrome menu > Settings', 10_000);
-  tapChromeUiNode(settings, 'Settings');
-
-  const developerTools = await findChromeSettingsNode(/developer tools/i, 'Chrome Settings > Developer tools');
-  tapChromeUiNode(developerTools, 'Developer tools');
-
-  const usbDebugging = await findChromeSettingsNode(/enable usb web debugging/i, 'Chrome Developer tools > Enable USB Web debugging');
-  const checked = usbDebugging.match(/\bchecked="(true|false)"/)?.[1];
-  if (checked !== 'true') {
-    tapChromeUiNode(usbDebugging, 'Enable USB Web debugging');
-    await sleep(1_000);
-  } else {
-    console.log('Chrome USB Web debugging was already enabled');
-  }
-
-  const related = chromeUiNodes().filter((entry) => /usb web debugging|checkable="true"|class="android\.widget\.Switch"/i.test(entry));
-  console.log('Chrome USB debugging controls after tap:\n' + related.join('\n'));
-  adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
-  const target = adb([
-    'shell', 'am', 'start', '-W',
-    '-a', 'android.intent.action.VIEW',
-    '-d', BASE + '/kupol',
-    '-p', 'com.android.chrome',
-  ]);
-  console.log('Chrome gameplay relaunch: ' + target.replace(/\s+/g, ' ').slice(0, 400));
-}
 async function tapChromeFirstRunButton(pattern, label, timeoutMs = 12_000) {
   let lastUi = '';
   let attempts = 0;
@@ -335,10 +259,9 @@ try {
     );
   }
 
-  // Android system USB debugging does not enable Chrome CDP on production Play Store builds.
-  // Enable Chrome's own USB Web debugging setting, restart Chrome, then attach Puppeteer.
-  await enableChromeUsbWebDebugging();
-
+  // Current Play Store Chrome exposes its DevTools socket through ADB once
+  // Android USB debugging is enabled. The legacy Chrome Settings > Developer
+  // tools > USB Web debugging screen is absent from current stable builds.
   await waitFor(() => {
     const activity = adb(['shell', 'dumpsys', 'activity', 'activities']);
     const ps = adb(['shell', 'ps', '-A']);
