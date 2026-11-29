@@ -212,7 +212,7 @@ try {
     adb(['shell', 'setenforce', '0']);
     pass('SELinux temporarily permissive for Chrome command-line startup');
   }
-  const chromeCommandLine = 'chrome --enable-remote-debugging --disable-fre --no-default-browser-check --no-first-run';
+  const chromeCommandLine = 'chrome --remote-debugging-port=9222 --disable-fre --no-default-browser-check --no-first-run';
   const localChromeCommandLine = 'artifacts/chrome-command-line';
   writeFileSync(localChromeCommandLine, chromeCommandLine, 'utf8');
   adb(['push', localChromeCommandLine, '/data/local/chrome-command-line']);
