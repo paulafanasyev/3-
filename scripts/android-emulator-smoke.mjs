@@ -202,9 +202,14 @@ try {
   assert.equal(debuggable, '1', `Chrome CDP requires a userdebug emulator image (buildType=${buildType}, ro.debuggable=${debuggable})`);
   pass(`Android emulator image is debuggable (${buildType}, ro.debuggable=${debuggable})`);
   const chromePackageDump = adb(['shell', 'dumpsys', 'package', 'com.android.chrome']);
-  const chromeDataDir = chromePackageDump.match(/dataDir=([^\s]+)/)?.[1];
-  const chromeUid = chromePackageDump.match(/userId=(\d+)/)?.[1];
-  assert.ok(chromeDataDir && chromeUid, 'Package Manager must report Chrome dataDir and app UID');
+  const chromeDataDir = chromePackageDump.match(/dataDir\s*=\s*([^\s]+)/)?.[1]
+    || '/data/user/0/com.android.chrome';
+  const chromeUidDump = adb(['shell', 'cmd', 'package', 'list', 'packages', '-U', 'com.android.chrome']);
+  const chromeUid = chromeUidDump.match(/\buid:(\d+)\b/)?.[1]
+    || chromePackageDump.match(/\b(?:userId|appId)\s*=\s*(\d+)\b/)?.[1];
+  assert.ok(chromeUid,
+    'Package Manager must report Chrome app UID; package UID output: ' + chromeUidDump.trim()
+    + '; package metadata: ' + chromePackageDump.split('\n').filter(line => /dataDir|userId|appId/i.test(line)).join(' | '));
   const chromeDebugDataDir = `${chromeDataDir}/kupol-debug-profile`;
   adb(['shell', 'mkdir', '-p', chromeDebugDataDir]);
   adb(['shell', 'chown', `${chromeUid}:${chromeUid}`, chromeDebugDataDir]);
