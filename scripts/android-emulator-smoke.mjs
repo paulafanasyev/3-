@@ -202,15 +202,15 @@ try {
   assert.equal(debuggable, '1', `Chrome CDP requires a userdebug emulator image (buildType=${buildType}, ro.debuggable=${debuggable})`);
   pass(`Android emulator image is debuggable (${buildType}, ro.debuggable=${debuggable})`);
   const chromePackageDump = adb(['shell', 'dumpsys', 'package', 'com.android.chrome']);
-  const chromeDataDir = chromePackageDump.match(/dataDir=([^\\s]+)/)?.[1];
-  const chromeUid = chromePackageDump.match(/userId=(\\d+)/)?.[1];
+  const chromeDataDir = chromePackageDump.match(/dataDir=([^\s]+)/)?.[1];
+  const chromeUid = chromePackageDump.match(/userId=(\d+)/)?.[1];
   assert.ok(chromeDataDir && chromeUid, 'Package Manager must report Chrome dataDir and app UID');
   const chromeDebugDataDir = `${chromeDataDir}/kupol-debug-profile`;
   adb(['shell', 'mkdir', '-p', chromeDebugDataDir]);
   adb(['shell', 'chown', `${chromeUid}:${chromeUid}`, chromeDebugDataDir]);
   adb(['shell', 'chmod', '0700', chromeDebugDataDir]);
   const debugDirListing = adb(['shell', 'ls', '-ldn', chromeDebugDataDir]);
-  const debugDirFields = debugDirListing.trim().split(/\\s+/);
+  const debugDirFields = debugDirListing.trim().split(/\s+/);
   assert.ok(debugDirFields.length >= 4 && debugDirFields[0].startsWith('d')
     && debugDirFields[2] === chromeUid && debugDirFields[3] === chromeUid,
     'Isolated Chrome debugging profile must be owned by the Chrome app UID: ' + debugDirListing);
@@ -366,7 +366,7 @@ try {
     pass(`Chrome DevTools preference persisted (previous remote_enabled=${previousRemoteEnabled})`);
 
     const restart = adb(['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', `${BASE}/kupol`, '-p', 'com.android.chrome']);
-    console.log(`Chrome restart after DevTools preference: ${restart.replace(/\\s+/g, ' ').slice(0, 500)}`);
+    console.log(`Chrome restart after DevTools preference: ${restart.replace(/\s+/g, ' ').slice(0, 500)}`);
 
     await waitFor(() => {
       const activity = adb(['shell', 'dumpsys', 'activity', 'activities']);
