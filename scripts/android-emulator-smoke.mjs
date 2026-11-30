@@ -201,6 +201,18 @@ try {
   const debuggable = adb(['shell', 'getprop', 'ro.debuggable']);
   assert.equal(debuggable, '1', `Chrome CDP requires a userdebug emulator image (buildType=${buildType}, ro.debuggable=${debuggable})`);
   pass(`Android emulator image is debuggable (${buildType}, ro.debuggable=${debuggable})`);
+  const chromePackageDump = adb(['shell', 'dumpsys', 'package', 'com.android.chrome']);
+  const chromeDataDir = chromePackageDump.match(/dataDir=([^\\s]+)/)?.[1];
+  const chromeUid = chromePackageDump.match(/userId=(\\d+)/)?.[1];
+  assert.ok(chromeDataDir && chromeUid, 'Package Manager must report Chrome dataDir and app UID');
+  const chromeDebugDataDir = `${chromeDataDir}/kupol-debug-profile`;
+  adb(['shell', 'mkdir', '-p', chromeDebugDataDir]);
+  adb(['shell', 'chown', `${chromeUid}:${chromeUid}`, chromeDebugDataDir]);
+  adb(['shell', 'chmod', '0700', chromeDebugDataDir]);
+  const debugDirListing = adb(['shell', 'ls', '-ldn', chromeDebugDataDir]);
+  assert.match(debugDirListing, new RegExp(`^d.*\\\\s${chromeUid}\\\\s${chromeUid}\\\\s`),
+    'Isolated Chrome debugging profile must be owned by the Chrome app UID: ' + debugDirListing);
+  pass(`Created isolated Chrome debugging profile at ${chromeDebugDataDir} (uid=${chromeUid})`);
   adb(['shell', 'settings', 'put', 'global', 'development_settings_enabled', '1']);
   adb(['shell', 'settings', 'put', 'global', 'adb_enabled', '1']);
   adb(['root']);
@@ -212,7 +224,10 @@ try {
     adb(['shell', 'setenforce', '0']);
     pass('SELinux temporarily permissive for Chrome command-line startup');
   }
-  const chromeCommandLine = 'chrome --enable-remote-debugging --remote-debugging-port=9222 --disable-fre --no-default-browser-check --no-first-run';
+  // Chrome 136+ ignores remote-debugging switches for its default profile.
+  // Use a separate app-owned data directory so CDP is enabled without exposing
+  // the emulator's normal Chrome profile.
+  const chromeCommandLine = `chrome --enable-remote-debugging --remote-debugging-port=9222 --user-data-dir=${chromeDebugDataDir} --disable-fre --no-default-browser-check --no-first-run`;
   const localChromeCommandLine = 'artifacts/chrome-command-line';
   const deviceChromeCommandLine = '/data/local/chrome-command-line';
   writeFileSync(localChromeCommandLine, chromeCommandLine, 'utf8');
@@ -304,14 +319,9 @@ try {
   // and the Chrome profile preference. Keep both mechanisms explicit and verify
   // the persisted preference before waiting for the abstract DevTools socket.
   try {
-    const packageDump = adb(['shell', 'dumpsys', 'package', 'com.android.chrome']);
-    const dataDir = packageDump.match(/dataDir=([^\s]+)/)?.[1];
-    assert.ok(dataDir, 'Package Manager must report Chrome dataDir before editing its profile');
-
-    // Close Chrome first so its first-run profile is flushed to disk, then
-    // discover the real Preferences file under the package-reported dataDir.
+    // Close Chrome first so its isolated first-run profile is flushed to disk.
     adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
-    const preferencesPath = `${dataDir}/app_chrome/Default/Preferences`;
+    const preferencesPath = `${chromeDebugDataDir}/Default/Preferences`;
     const profileListing = await waitFor(() => {
       try {
         return adb(['shell', 'ls', '-ln', preferencesPath]);
