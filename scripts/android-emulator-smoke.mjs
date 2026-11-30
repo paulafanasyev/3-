@@ -320,9 +320,9 @@ try {
     }, 'Chrome Preferences exists at dataDir-derived default path', 30_000, 500);
     // Android's toybox stat does not consistently support GNU stat's -c
     // format option. Parse the portable ls -ln output instead.
-    const profileFields = profileListing.trim().split(/\\s+/);
+    const profileFields = profileListing.trim().split(/\s+/);
     assert.ok(profileFields.length >= 6 && profileFields[0].startsWith('-'),
-      'Chrome Preferences metadata must be readable from ls -ln');
+      \`Chrome Preferences metadata must be readable from ls -ln: \${JSON.stringify(profileListing.trim())}\`);
     const [profilePermissions, , profileUid, profileGid, profileSize] = profileFields;
     assert.ok(Number(profileSize) > 0, 'Chrome Preferences file is non-empty');
     const permissionDigits = [profilePermissions.slice(1, 4), profilePermissions.slice(4, 7), profilePermissions.slice(7, 10)]
