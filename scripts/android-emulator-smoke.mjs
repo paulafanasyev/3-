@@ -193,10 +193,10 @@ try {
   adb(['shell', 'wm', 'density', '480']);
   adb(['shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0']);
   adb(['shell', 'settings', 'put', 'system', 'user_rotation', '0']);
-  // Play Store emulator images are release-signed and cannot expose the
-  // protected Chrome command-line file needed for remote debugging. Require
-  // the Google APIs userdebug image, then enable Chromium's CDP switch before
-  // the browser process starts.
+  // On rooted Android userdebug builds, Chrome reads its startup switches
+  // from the protected /data/local/chrome-command-line file. The
+  // /data/local/tmp path is the separate non-rooted-device flags mechanism
+  // and does not activate this rooted-emulator CDP setup.
   const buildType = adb(['shell', 'getprop', 'ro.build.type']);
   const debuggable = adb(['shell', 'getprop', 'ro.debuggable']);
   assert.equal(debuggable, '1', `Chrome CDP requires a userdebug emulator image (buildType=${buildType}, ro.debuggable=${debuggable})`);
@@ -214,7 +214,7 @@ try {
   }
   const chromeCommandLine = 'chrome --enable-remote-debugging --remote-debugging-port=9222 --disable-fre --no-default-browser-check --no-first-run';
   const localChromeCommandLine = 'artifacts/chrome-command-line';
-  const deviceChromeCommandLine = '/data/local/tmp/chrome-command-line';
+  const deviceChromeCommandLine = '/data/local/chrome-command-line';
   writeFileSync(localChromeCommandLine, chromeCommandLine, 'utf8');
   adb(['push', localChromeCommandLine, deviceChromeCommandLine]);
   adb(['shell', 'chmod', '0644', deviceChromeCommandLine]);
