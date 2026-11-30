@@ -322,7 +322,7 @@ try {
     // format option. Parse the portable ls -ln output instead.
     const profileFields = profileListing.trim().split(/\s+/);
     assert.ok(profileFields.length >= 6 && profileFields[0].startsWith('-'),
-      \`Chrome Preferences metadata must be readable from ls -ln: \${JSON.stringify(profileListing.trim())}\`);
+      'Chrome Preferences metadata must be readable from ls -ln: ' + JSON.stringify(profileListing.trim()));
     const [profilePermissions, , profileUid, profileGid, profileSize] = profileFields;
     assert.ok(Number(profileSize) > 0, 'Chrome Preferences file is non-empty');
     const permissionDigits = [profilePermissions.slice(1, 4), profilePermissions.slice(4, 7), profilePermissions.slice(7, 10)]
