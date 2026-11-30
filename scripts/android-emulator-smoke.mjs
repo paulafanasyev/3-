@@ -210,7 +210,9 @@ try {
   adb(['shell', 'chown', `${chromeUid}:${chromeUid}`, chromeDebugDataDir]);
   adb(['shell', 'chmod', '0700', chromeDebugDataDir]);
   const debugDirListing = adb(['shell', 'ls', '-ldn', chromeDebugDataDir]);
-  assert.match(debugDirListing, new RegExp(`^d.*\\\\s${chromeUid}\\\\s${chromeUid}\\\\s`),
+  const debugDirFields = debugDirListing.trim().split(/\\s+/);
+  assert.ok(debugDirFields.length >= 4 && debugDirFields[0].startsWith('d')
+    && debugDirFields[2] === chromeUid && debugDirFields[3] === chromeUid,
     'Isolated Chrome debugging profile must be owned by the Chrome app UID: ' + debugDirListing);
   pass(`Created isolated Chrome debugging profile at ${chromeDebugDataDir} (uid=${chromeUid})`);
   adb(['shell', 'settings', 'put', 'global', 'development_settings_enabled', '1']);
