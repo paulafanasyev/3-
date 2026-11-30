@@ -214,10 +214,11 @@ try {
   }
   const chromeCommandLine = 'chrome --enable-remote-debugging --remote-debugging-port=9222 --disable-fre --no-default-browser-check --no-first-run';
   const localChromeCommandLine = 'artifacts/chrome-command-line';
+  const deviceChromeCommandLine = '/data/local/tmp/chrome-command-line';
   writeFileSync(localChromeCommandLine, chromeCommandLine, 'utf8');
-  adb(['push', localChromeCommandLine, '/data/local/chrome-command-line']);
-  adb(['shell', 'chmod', '0644', '/data/local/chrome-command-line']);
-  const storedCommandLine = adb(['shell', 'cat', '/data/local/chrome-command-line']).trim();
+  adb(['push', localChromeCommandLine, deviceChromeCommandLine]);
+  adb(['shell', 'chmod', '0644', deviceChromeCommandLine]);
+  const storedCommandLine = adb(['shell', 'cat', deviceChromeCommandLine]).trim();
   assert.equal(storedCommandLine, chromeCommandLine, 'Chrome command-line flags are written to the supported path');
   adb(['shell', 'am', 'set-debug-app', '--persistent', 'com.android.chrome']);
   adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
