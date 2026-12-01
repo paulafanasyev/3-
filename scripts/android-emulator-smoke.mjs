@@ -201,6 +201,10 @@ try {
   const debuggable = adb(['shell', 'getprop', 'ro.debuggable']);
   assert.equal(debuggable, '1', `Chrome CDP requires a userdebug emulator image (buildType=${buildType}, ro.debuggable=${debuggable})`);
   pass(`Android emulator image is debuggable (${buildType}, ro.debuggable=${debuggable})`);
+  // Switch ADB to root before touching Chrome's private app-data directory.
+  // userdebug enables adb root, but shell mkdir is still unprivileged until this.
+  adb(['root']);
+  await waitFor(() => adb(['get-state']) === 'device', 'ADB root reconnection', 30_000, 500);
   const chromePackageDump = adb(['shell', 'dumpsys', 'package', 'com.android.chrome']);
   const chromeDataDir = chromePackageDump.match(/dataDir\s*=\s*([^\s]+)/)?.[1]
     || '/data/user/0/com.android.chrome';
@@ -222,8 +226,6 @@ try {
   pass(`Created isolated Chrome debugging profile at ${chromeDebugDataDir} (uid=${chromeUid})`);
   adb(['shell', 'settings', 'put', 'global', 'development_settings_enabled', '1']);
   adb(['shell', 'settings', 'put', 'global', 'adb_enabled', '1']);
-  adb(['root']);
-  await waitFor(() => adb(['get-state']) === 'device', 'ADB root reconnection', 30_000, 500);
   const selinuxMode = adb(['shell', 'getenforce']).trim();
   if (selinuxMode === 'Enforcing') {
     // Chromium Telemetry temporarily disables SELinux so Chrome can read the
