@@ -193,8 +193,8 @@ try {
   adb(['shell', 'wm', 'density', '480']);
   adb(['shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0']);
   adb(['shell', 'settings', 'put', 'system', 'user_rotation', '0']);
-  // Android Chrome reads command-line switches from
-  // /data/local/tmp/chrome-command-line. The first token is the argv[0]
+  // Chrome for Android reads its command-line switches from
+  // /data/local/chrome-command-line (Chromium Telemetry convention). The first token is the argv[0]
   // placeholder used by Chromium's Android command-line parser.
   const buildType = adb(['shell', 'getprop', 'ro.build.type']);
   const debuggable = adb(['shell', 'getprop', 'ro.debuggable']);
@@ -237,7 +237,7 @@ try {
   // the emulator's normal Chrome profile.
   const chromeCommandLine = `_ --remote-debugging-port=9222 --user-data-dir=${chromeDebugDataDir} --disable-fre --no-default-browser-check --no-first-run`;
   const localChromeCommandLine = 'artifacts/chrome-command-line';
-  const deviceChromeCommandLine = '/data/local/tmp/chrome-command-line';
+  const deviceChromeCommandLine = '/data/local/chrome-command-line';
   writeFileSync(localChromeCommandLine, chromeCommandLine, 'utf8');
   adb(['push', localChromeCommandLine, deviceChromeCommandLine]);
   adb(['shell', 'chmod', '0644', deviceChromeCommandLine]);
