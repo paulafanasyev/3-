@@ -193,10 +193,9 @@ try {
   adb(['shell', 'wm', 'density', '480']);
   adb(['shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0']);
   adb(['shell', 'settings', 'put', 'system', 'user_rotation', '0']);
-  // On rooted Android userdebug builds, Chrome reads its startup switches
-  // from the protected /data/local/chrome-command-line file. The
-  // /data/local/tmp path is the separate non-rooted-device flags mechanism
-  // and does not activate this rooted-emulator CDP setup.
+  // Android Chrome reads command-line switches from
+  // /data/local/tmp/chrome-command-line. The first token is the argv[0]
+  // placeholder used by Chromium's Android command-line parser.
   const buildType = adb(['shell', 'getprop', 'ro.build.type']);
   const debuggable = adb(['shell', 'getprop', 'ro.debuggable']);
   assert.equal(debuggable, '1', `Chrome CDP requires a userdebug emulator image (buildType=${buildType}, ro.debuggable=${debuggable})`);
@@ -236,9 +235,9 @@ try {
   // Chrome 136+ ignores remote-debugging switches for its default profile.
   // Use a separate app-owned data directory so CDP is enabled without exposing
   // the emulator's normal Chrome profile.
-  const chromeCommandLine = `chrome --enable-remote-debugging --remote-debugging-port=9222 --user-data-dir=${chromeDebugDataDir} --disable-fre --no-default-browser-check --no-first-run`;
+  const chromeCommandLine = `_ --remote-debugging-port=9222 --user-data-dir=${chromeDebugDataDir} --disable-fre --no-default-browser-check --no-first-run`;
   const localChromeCommandLine = 'artifacts/chrome-command-line';
-  const deviceChromeCommandLine = '/data/local/chrome-command-line';
+  const deviceChromeCommandLine = '/data/local/tmp/chrome-command-line';
   writeFileSync(localChromeCommandLine, chromeCommandLine, 'utf8');
   adb(['push', localChromeCommandLine, deviceChromeCommandLine]);
   adb(['shell', 'chmod', '0644', deviceChromeCommandLine]);
