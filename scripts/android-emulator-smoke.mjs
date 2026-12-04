@@ -235,7 +235,7 @@ try {
   // Chrome 136+ ignores remote-debugging switches for its default profile.
   // Use a separate app-owned data directory so CDP is enabled without exposing
   // the emulator's normal Chrome profile.
-  const chromeCommandLine = `_ --remote-debugging-port=9222 --user-data-dir=${chromeDebugDataDir} --disable-fre --no-default-browser-check --no-first-run`;
+  const chromeCommandLine = `chrome --remote-debugging-port=9222 --user-data-dir=${chromeDebugDataDir} --disable-fre --no-default-browser-check --no-first-run`;
   const localChromeCommandLine = 'artifacts/chrome-command-line';
   const deviceChromeCommandLine = '/data/local/tmp/chrome-command-line';
   writeFileSync(localChromeCommandLine, chromeCommandLine, 'utf8');
