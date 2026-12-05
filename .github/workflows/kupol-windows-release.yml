@@ -7,6 +7,7 @@ on:
       - feat/kupol-multiplatform-release-gate-2026-11
   pull_request:
     branches:
+      - main
       - release/kupol-win-vercel-2026-11
     paths:
       - 'src/**'
