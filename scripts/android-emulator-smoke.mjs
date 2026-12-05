@@ -386,11 +386,34 @@ try {
       return null;
     }, 'Chrome Android DevTools socket after first-run setup', 60_000, 1_000).catch((error) => {
       const ps = adb(['shell', 'ps', '-A']).split('\n').filter((line) => /com\.android\.chrome|org\.chromium/i.test(line)).slice(-12).join('\n');
+      const chromePids = ps.split('\n').map((line) => line.trim().split(/\s+/)[1]).filter((pid) => /^\d+$/.test(pid || ''));
+      const processCmdlines = chromePids.map((pid) => {
+        try {
+          return `PID ${pid}: ${adb(['shell', 'cat', `/proc/${pid}/cmdline`]).replaceAll('\0', ' ')}`;
+        } catch (diagnosticError) {
+          return `PID ${pid}: cmdline unavailable: ${diagnosticError.message}`;
+        }
+      }).join('\n');
+      const unixSockets = adb(['shell', 'cat', '/proc/net/unix']).split('\n')
+        .filter((line) => /chrome|webview|devtools/i.test(line)).join('\n');
       const sockets = adb(['shell', 'sh', '-c', "cat /proc/net/unix | grep -i devtools_remote || true"]);
+      const commandLineFile = adb(['shell', 'cat', deviceChromeCommandLine]).trim();
       const activity = adb(['shell', 'dumpsys', 'activity', 'activities']).split('Hist #')[0].slice(0, 1_000);
       const ui = chromeUiNodes().slice(0, 30).join('\n');
       const logcat = adb(['logcat', '-d', '-t', '500']).split('\n').filter((line) => /chrom(e|ium)|devtools|crash|fatal/i.test(line)).slice(-40).join('\n');
-      throw new Error(error.message + '\nChrome processes=\n' + (ps || 'none') + '\nDevTools sockets=' + (sockets || 'none') + '\nActivity snapshot=\n' + activity + '\nChrome UI=\n' + ui + '\nChrome logcat=\n' + logcat);
+      const diagnostics = [
+        'Chrome process table:', ps || 'none',
+        'Chrome process command lines:', processCmdlines || 'none',
+        'Chrome-related abstract UNIX sockets:', unixSockets || 'none',
+        'Expected DevTools socket:', sockets || 'none',
+        'Injected command-line file:', commandLineFile || 'empty',
+        'SELinux mode:', adb(['shell', 'getenforce']),
+        'Activity snapshot:', activity,
+        'Chrome UI:', ui,
+        'Chrome logcat:', logcat,
+      ].join('\n');
+      writeFileSync('artifacts/android-chrome-devtools-diagnostics.txt', diagnostics, 'utf8');
+      throw new Error(error.message + '\n' + diagnostics);
     });
   } finally {
     if (selinuxMode === 'Enforcing') {
