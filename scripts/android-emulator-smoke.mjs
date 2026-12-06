@@ -377,7 +377,8 @@ try {
     await waitFor(() => {
       const activity = adb(['shell', 'dumpsys', 'activity', 'activities']);
       const ps = adb(['shell', 'ps', '-A']);
-      const sockets = adb(['shell', 'sh', '-c', "cat /proc/net/unix | grep -i devtools_remote || true"]);
+      const sockets = adb(['shell', 'cat', '/proc/net/unix']).split('\n')
+        .filter((line) => /devtools_remote/i.test(line)).join('\n');
       if (!/FirstRunActivity/.test(activity) && ps.includes('com.android.chrome') && sockets.includes('devtools_remote')) {
         pass('Chrome remote debugging enabled; DevTools socket available');
         console.log('Chrome activity ready; DevTools socket: ' + sockets.replace(/\s+/g, ' ').slice(0, 500));
@@ -396,7 +397,8 @@ try {
       }).join('\n');
       const unixSockets = adb(['shell', 'cat', '/proc/net/unix']).split('\n')
         .filter((line) => /chrome|webview|devtools/i.test(line)).join('\n');
-      const sockets = adb(['shell', 'sh', '-c', "cat /proc/net/unix | grep -i devtools_remote || true"]);
+      const sockets = adb(['shell', 'cat', '/proc/net/unix']).split('\n')
+        .filter((line) => /devtools_remote/i.test(line)).join('\n');
       const commandLineFile = adb(['shell', 'cat', deviceChromeCommandLine]).trim();
       const activity = adb(['shell', 'dumpsys', 'activity', 'activities']).split('Hist #')[0].slice(0, 1_000);
       const ui = chromeUiNodes().slice(0, 30).join('\n');
