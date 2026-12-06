@@ -379,10 +379,17 @@ try {
       const ps = adb(['shell', 'ps', '-A']);
       const sockets = adb(['shell', 'cat', '/proc/net/unix']).split('\n')
         .filter((line) => /devtools_remote/i.test(line)).join('\n');
-      if (!/FirstRunActivity/.test(activity) && ps.includes('com.android.chrome') && sockets.includes('devtools_remote')) {
+      const socketNames = sockets.split('\n')
+        .map((line) => {
+          const path = line.trim().split(/\s+/).at(-1);
+          const name = path?.startsWith('@') ? path.slice(1) : '';
+          return /^(?:chrome|webview)_devtools_remote(?:_\d+)?$/i.test(name) ? name : null;
+        })
+        .filter(Boolean);
+      if (!/FirstRunActivity/.test(activity) && ps.includes('com.android.chrome') && socketNames.length > 0) {
         pass('Chrome remote debugging enabled; DevTools socket available');
         console.log('Chrome activity ready; DevTools socket: ' + sockets.replace(/\s+/g, ' ').slice(0, 500));
-        return sockets;
+        return socketNames.sort((a, b) => Number(b.startsWith('chrome_')) - Number(a.startsWith('chrome_')));
       }
       return null;
     }, 'Chrome Android DevTools socket after first-run setup', 60_000, 1_000).catch((error) => {
@@ -424,14 +431,31 @@ try {
     }
   }
 
-  try { adb(['forward', '--remove', 'tcp:9222']); } catch { /* no previous forward */ }
-  adb(['forward', 'tcp:9222', 'localabstract:chrome_devtools_remote']);
+  let devToolsEndpoint = null;
+  let connectedDevToolsSocket = null;
+  for (const socketName of devToolsSocketNames) {
+    try {
+      try { adb(['forward', '--remove', 'tcp:9222']); } catch { /* no previous forward */ }
+      adb(['forward', 'tcp:9222', `localabstract:${socketName}`]);
+      const endpoint = await waitFor(async () => {
+        const response = await fetch('http://127.0.0.1:9222/json/version');
+        if (!response.ok) return null;
+        const version = await response.json();
+        return typeof version.webSocketDebuggerUrl === 'string' ? version : null;
+      }, `Chrome DevTools HTTP endpoint via ${socketName}`, 10_000, 500);
+      devToolsEndpoint = endpoint;
+      connectedDevToolsSocket = socketName;
+      pass(`Chrome DevTools HTTP endpoint responds via ${socketName}`);
+      break;
+    } catch (error) {
+      console.warn(`DevTools socket ${socketName} did not expose a usable Chrome endpoint: ${error.message}`);
+    }
+  }
+  assert.ok(
+    devToolsEndpoint && connectedDevToolsSocket,
+    `No usable Chrome DevTools endpoint for detected sockets: ${devToolsSocketNames.join(', ')}`,
+  );
   console.log(`ADB forwards: ${adb(['forward', '--list'])}`);
-
-  await waitFor(async () => {
-    const response = await fetch('http://127.0.0.1:9222/json/version');
-    return response.ok ? response.json() : null;
-  }, 'Chrome remote debugging endpoint', 30_000);
 
   browser = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9222', defaultViewport: null });
   const pages = await browser.pages();
