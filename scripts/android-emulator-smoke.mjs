@@ -374,7 +374,7 @@ try {
     const restart = adb(['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', `${BASE}/kupol`, '-p', 'com.android.chrome']);
     console.log(`Chrome restart after DevTools preference: ${restart.replace(/\s+/g, ' ').slice(0, 500)}`);
 
-    await waitFor(() => {
+    const devToolsSocketNames = await waitFor(() => {
       const activity = adb(['shell', 'dumpsys', 'activity', 'activities']);
       const ps = adb(['shell', 'ps', '-A']);
       const sockets = adb(['shell', 'cat', '/proc/net/unix']).split('\n')
