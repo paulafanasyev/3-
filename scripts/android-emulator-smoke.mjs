@@ -326,6 +326,7 @@ try {
   // Chromium Telemetry enables remote debugging both through startup flags
   // and the Chrome profile preference. Keep both mechanisms explicit and verify
   // the persisted preference before waiting for the abstract DevTools socket.
+  let devToolsSocketNames = [];
   try {
     // Close Chrome first so its isolated first-run profile is flushed to disk.
     adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
@@ -374,7 +375,7 @@ try {
     const restart = adb(['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', `${BASE}/kupol`, '-p', 'com.android.chrome']);
     console.log(`Chrome restart after DevTools preference: ${restart.replace(/\s+/g, ' ').slice(0, 500)}`);
 
-    const devToolsSocketNames = await waitFor(() => {
+    devToolsSocketNames = await waitFor(() => {
       const activity = adb(['shell', 'dumpsys', 'activity', 'activities']);
       const ps = adb(['shell', 'ps', '-A']);
       const sockets = adb(['shell', 'cat', '/proc/net/unix']).split('\n')
