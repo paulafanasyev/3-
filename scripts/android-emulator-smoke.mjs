@@ -299,7 +299,7 @@ try {
   const rootIdentity = await waitFor(() => {
     if (adb(['get-state']) !== 'device') return null;
     const identity = adb(['shell', 'id']);
-    return /uid=0\\(root\\)/.test(identity) ? identity : null;
+    return /uid=0\(root\)/.test(identity) ? identity : null;
   }, 'ADB root shell after adbd restart', 60_000, 500);
   pass('ADB root shell is ready: ' + rootIdentity);
   const chromePackageDump = adb(['shell', 'dumpsys', 'package', 'com.android.chrome']);
