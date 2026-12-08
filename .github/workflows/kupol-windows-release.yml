@@ -44,6 +44,9 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
+      - name: Audit locked npm dependencies
+        run: npm audit --audit-level=high
+
       - name: Run complete unit suite
         run: npm test
 
