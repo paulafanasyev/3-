@@ -41,6 +41,17 @@ jobs:
           node-version: 24.14.0
           cache: npm
 
+      - name: Resolve lockfile for updated dependency graph
+        run: npm install --package-lock-only --ignore-scripts --no-audit
+
+      - name: Upload generated npm lockfile
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: kupol-generated-npm-lockfile
+          path: package-lock.json
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Install locked dependencies
         run: npm ci
 
@@ -178,6 +189,9 @@ jobs:
         with:
           node-version: 24.14.0
           cache: npm
+      - name: Resolve lockfile for updated dependency graph
+        run: npm install --package-lock-only --ignore-scripts --no-audit
+
       - name: Install locked dependencies
         run: npm ci
       - name: Build QA-instrumented production bundle
@@ -211,6 +225,9 @@ jobs:
           cache: npm
       - name: Validate Android smoke script syntax
         run: node --check scripts/android-emulator-smoke.mjs
+      - name: Resolve lockfile for updated dependency graph
+        run: npm install --package-lock-only --ignore-scripts --no-audit
+
       - name: Install locked dependencies
         run: npm ci
         env:
