@@ -402,133 +402,70 @@ try {
     );
   }
 
-  // Chromium Telemetry enables remote debugging both through startup flags
-  // and the Chrome profile preference. Keep both mechanisms explicit and verify
-  // the persisted preference before waiting for the abstract DevTools socket.
+  // The first-run Chrome process already exposes the browser-level CDP socket.
+  // Keep that process alive: restarting Chrome after editing Preferences can
+  // replace chrome_devtools_remote with a WebView-only socket, which exposes a
+  // browser target but no attachable tab.
   let devToolsSocketNames = [];
   try {
-    const preferencesPath = `${chromeDebugDataDir}/Default/Preferences`;
-    // Capture the live Chrome process, selected profile directories, UI and logcat
-    // before force-stop. If Preferences never appears, the post-stop snapshot below
-    // preserves the evidence instead of failing before diagnostics can be written.
-    const beforeStopDiagnostics = collectChromeProfileDiagnostics({
-      phase: 'before Chrome force-stop',
-      chromeDataDir,
-      chromeDebugDataDir,
-      chromePackageDump,
-      deviceChromeCommandLine,
-    });
-    writeFileSync('artifacts/android-chrome-profile-before-stop.txt', beforeStopDiagnostics, 'utf8');
-    console.log(beforeStopDiagnostics);
-    adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
-    let profileListing;
-    try {
-      profileListing = await waitFor(() => {
-        try {
-          return adb(['shell', 'ls', '-ln', preferencesPath]);
-        } catch {
-          return null;
-        }
-      }, 'Chrome Preferences exists at dataDir-derived default path', 30_000, 500);
-    } catch (error) {
-      const afterStopDiagnostics = collectChromeProfileDiagnostics({
-        phase: 'after Chrome force-stop; Preferences wait failed',
-        chromeDataDir,
-        chromeDebugDataDir,
-        chromePackageDump,
-        deviceChromeCommandLine,
-      });
-      writeFileSync('artifacts/android-chrome-profile-failure.txt', afterStopDiagnostics, 'utf8');
-      console.error(afterStopDiagnostics);
-      throw new Error(error.message + '\n' + afterStopDiagnostics);
-    }
-    // Android's toybox stat does not consistently support GNU stat's -c
-    // format option. Parse the portable ls -ln output instead.
-    const profileFields = profileListing.trim().split(/\s+/);
-    assert.ok(profileFields.length >= 6 && profileFields[0].startsWith('-'),
-      'Chrome Preferences metadata must be readable from ls -ln: ' + JSON.stringify(profileListing.trim()));
-    const [profilePermissions, , profileUid, profileGid, profileSize] = profileFields;
-    assert.ok(Number(profileSize) > 0, 'Chrome Preferences file is non-empty');
-    const permissionDigits = [profilePermissions.slice(1, 4), profilePermissions.slice(4, 7), profilePermissions.slice(7, 10)]
-      .map((permissions) => (permissions[0] === 'r' ? 4 : 0)
-        + (permissions[1] === 'w' ? 2 : 0)
-        + (permissions[2] === 'x' || permissions[2] === 's' || permissions[2] === 't' ? 1 : 0));
-    const profileMode = permissionDigits.join('');
-    const profileOwner = `${profileUid}:${profileGid}`;
-    console.log(`Chrome profile Preferences found at ${preferencesPath} (size=${profileSize}, owner=${profileOwner}, mode=${profileMode})`);
-    const preferences = JSON.parse(adb(['shell', 'cat', preferencesPath]));
-    const previousRemoteEnabled = preferences.devtools?.remote_enabled === true;
-    preferences.devtools = { ...(preferences.devtools || {}), remote_enabled: true };
-
-    // Preserve the original profile file's ownership and mode when replacing
-    // it. This keeps the profile readable by Chrome after the root ADB write.
-    // Preserve the metadata read above when replacing the existing file.
-    const localPreferencesPath = 'artifacts/chrome-preferences.json';
-    const temporaryPreferencesPath = preferencesPath + '.kupol-tmp';
-    writeFileSync(localPreferencesPath, JSON.stringify(preferences), 'utf8');
-    adb(['push', localPreferencesPath, temporaryPreferencesPath]);
-    adb(['shell', 'chown', profileOwner, temporaryPreferencesPath]);
-    adb(['shell', 'chmod', profileMode, temporaryPreferencesPath]);
-    adb(['shell', 'mv', temporaryPreferencesPath, preferencesPath]);
-
-    const persistedPreferences = JSON.parse(adb(['shell', 'cat', preferencesPath]));
-    assert.equal(persistedPreferences.devtools?.remote_enabled, true,
-      'Chrome profile enables DevTools remote debugging');
-    pass(`Chrome DevTools preference persisted (previous remote_enabled=${previousRemoteEnabled})`);
-
-    const restart = adb(['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', `${BASE}/kupol`, '-p', 'com.android.chrome']);
-    console.log(`Chrome restart after DevTools preference: ${restart.replace(/\s+/g, ' ').slice(0, 500)}`);
-
     devToolsSocketNames = await waitFor(() => {
       const activity = adb(['shell', 'dumpsys', 'activity', 'activities']);
-      const ps = adb(['shell', 'ps', '-A']);
+      const processTable = adb(['shell', 'ps', '-A']);
       const sockets = adb(['shell', 'cat', '/proc/net/unix']).split('\n')
-        .filter((line) => /devtools_remote/i.test(line)).join('\n');
-      const socketNames = sockets.split('\n')
+        .filter((line) => /devtools_remote/i.test(line));
+      const socketNames = sockets
         .map((line) => {
           const path = line.trim().split(/\s+/).at(-1);
           const name = path?.startsWith('@') ? path.slice(1) : '';
           return /^(?:chrome|webview)_devtools_remote(?:_\d+)?$/i.test(name) ? name : null;
         })
         .filter(Boolean);
-      if (!/FirstRunActivity/.test(activity) && ps.includes('com.android.chrome') && socketNames.length > 0) {
-        pass('Chrome remote debugging enabled; DevTools socket available');
-        console.log('Chrome activity ready; DevTools socket: ' + sockets.replace(/\s+/g, ' ').slice(0, 500));
-        return socketNames.sort((a, b) => Number(b.startsWith('chrome_')) - Number(a.startsWith('chrome_')));
+      if (
+        !/FirstRunActivity/.test(activity)
+        && processTable.includes('com.android.chrome')
+        && socketNames.includes('chrome_devtools_remote')
+      ) {
+        pass('Chrome browser-level DevTools socket available');
+        console.log('Chrome DevTools sockets: ' + socketNames.join(', '));
+        return ['chrome_devtools_remote'];
       }
       return null;
-    }, 'Chrome Android DevTools socket after first-run setup', 60_000, 1_000).catch((error) => {
-      const ps = adb(['shell', 'ps', '-A']).split('\n').filter((line) => /com\.android\.chrome|org\.chromium/i.test(line)).slice(-12).join('\n');
-      const chromePids = ps.split('\n').map((line) => line.trim().split(/\s+/)[1]).filter((pid) => /^\d+$/.test(pid || ''));
-      const processCmdlines = chromePids.map((pid) => {
-        try {
-          return `PID ${pid}: ${adb(['shell', 'cat', `/proc/${pid}/cmdline`]).replaceAll('\0', ' ')}`;
-        } catch (diagnosticError) {
-          return `PID ${pid}: cmdline unavailable: ${diagnosticError.message}`;
-        }
-      }).join('\n');
-      const unixSockets = adb(['shell', 'cat', '/proc/net/unix']).split('\n')
-        .filter((line) => /chrome|webview|devtools/i.test(line)).join('\n');
-      const sockets = adb(['shell', 'cat', '/proc/net/unix']).split('\n')
-        .filter((line) => /devtools_remote/i.test(line)).join('\n');
-      const commandLineFile = adb(['shell', 'cat', deviceChromeCommandLine]).trim();
-      const activity = adb(['shell', 'dumpsys', 'activity', 'activities']).split('Hist #')[0].slice(0, 1_000);
-      const ui = chromeUiNodes().slice(0, 30).join('\n');
-      const logcat = adb(['logcat', '-d', '-t', '500']).split('\n').filter((line) => /chrom(e|ium)|devtools|crash|fatal/i.test(line)).slice(-40).join('\n');
-      const diagnostics = [
-        'Chrome process table:', ps || 'none',
-        'Chrome process command lines:', processCmdlines || 'none',
-        'Chrome-related abstract UNIX sockets:', unixSockets || 'none',
-        'Expected DevTools socket:', sockets || 'none',
-        'Injected command-line file:', commandLineFile || 'empty',
-        'SELinux mode:', adb(['shell', 'getenforce']),
-        'Activity snapshot:', activity,
-        'Chrome UI:', ui,
-        'Chrome logcat:', logcat,
-      ].join('\n');
-      writeFileSync('artifacts/android-chrome-devtools-diagnostics.txt', diagnostics, 'utf8');
-      throw new Error(error.message + '\n' + diagnostics);
-    });
+    }, 'Chrome browser-level DevTools socket after first-run setup', 60_000, 1_000);
+  } catch (error) {
+    const ps = adb(['shell', 'ps', '-A']).split('\n')
+      .filter((line) => /com\.android\.chrome|org\.chromium/i.test(line))
+      .slice(-12).join('\n');
+    const chromePids = ps.split('\n')
+      .map((line) => line.trim().split(/\s+/)[1])
+      .filter((pid) => /^\d+$/.test(pid || ''));
+    const processCmdlines = chromePids.map((pid) => {
+      try {
+        return 'PID ' + pid + ': ' + adb(['shell', 'cat', '/proc/' + pid + '/cmdline']).replaceAll('\0', ' ');
+      } catch (diagnosticError) {
+        return 'PID ' + pid + ': cmdline unavailable: ' + diagnosticError.message;
+      }
+    }).join('\n');
+    const unixSockets = adb(['shell', 'cat', '/proc/net/unix']).split('\n')
+      .filter((line) => /chrome|webview|devtools/i.test(line)).join('\n');
+    const commandLineFile = adb(['shell', 'cat', deviceChromeCommandLine]).trim();
+    const activity = adb(['shell', 'dumpsys', 'activity', 'activities']).split('Hist #')[0].slice(0, 1_000);
+    const ui = chromeUiNodes().slice(0, 30).join('\n');
+    const logcat = adb(['logcat', '-d', '-t', '500']).split('\n')
+      .filter((line) => /chrom(e|ium)|devtools|crash|fatal/i.test(line))
+      .slice(-40).join('\n');
+    const diagnostics = [
+      'Chrome process table:', ps || 'none',
+      'Chrome process command lines:', processCmdlines || 'none',
+      'Chrome-related abstract UNIX sockets:', unixSockets || 'none',
+      'Expected browser DevTools socket: chrome_devtools_remote',
+      'Injected command-line file:', commandLineFile || 'empty',
+      'SELinux mode:', adb(['shell', 'getenforce']),
+      'Activity snapshot:', activity,
+      'Chrome UI:', ui,
+      'Chrome logcat:', logcat,
+    ].join('\n');
+    writeFileSync('artifacts/android-chrome-devtools-diagnostics.txt', diagnostics, 'utf8');
+    throw new Error(error.message + '\n' + diagnostics);
   } finally {
     if (selinuxMode === 'Enforcing') {
       adb(['shell', 'setenforce', '1']);
@@ -573,8 +510,8 @@ try {
     || attachableTargets[0]
     || null;
   page = pages.find((candidate) => candidate.url().includes('/kupol'))
-    || pages[0]
-    || (pageTarget ? await pageTarget.page() : null);
+    || (pageTarget ? await pageTarget.page() : null)
+    || pages[0];
   const targetInventory = targets.map((target) => ({
     type: target.type(),
     url: target.url(),
