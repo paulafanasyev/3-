@@ -275,7 +275,7 @@ try {
   adb(['shell', 'wm', 'size', '1080x2400']);
   adb(['shell', 'wm', 'density', '480']);
   adb(['shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0']);
-  adb(['shell', 'settings', 'put', 'system', 'user_rotation', '0']);
+  adb(['shell', 'wm', 'user-rotation', 'lock', '0']);
   // Chrome for Android reads its command-line switches from
   // /data/local/tmp/chrome-command-line (Chromium Telemetry convention). The first token is the argv[0]
   // placeholder used by Chromium's Android command-line parser.
@@ -634,20 +634,38 @@ try {
   pass('touch reset clears test effects and panel closes');
 
   // Rotate the actual Android virtual display, not just a desktop browser viewport.
-  adb(['shell', 'settings', 'put', 'system', 'user_rotation', '1']);
-  adb(['shell', 'wm', 'size', '2400x1080']);
-  await waitFor(async () => {
-    const dimensions = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
-    return dimensions.width > dimensions.height ? dimensions : null;
-  }, 'Android landscape rotation', 30_000);
+  // Keep the emulator's natural portrait resolution and ask WindowManager
+  // to rotate the display. Overriding wm size with an already-landscape value
+  // here can make Android swap it back to portrait after the rotation.
+  adb(['shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0']);
+  adb(['shell', 'wm', 'user-rotation', 'lock', '1']);
+  console.log('Android display rotation: ' + adb(['shell', 'wm', 'user-rotation']));
+  try {
+    await waitFor(async () => {
+      const dimensions = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+      return dimensions.width > dimensions.height ? dimensions : null;
+    }, 'Android landscape rotation', 30_000);
+  } catch (error) {
+    const diagnostics = [
+      'wm size: ' + adb(['shell', 'wm', 'size']),
+      'wm density: ' + adb(['shell', 'wm', 'density']),
+      'wm user-rotation: ' + adb(['shell', 'wm', 'user-rotation']),
+      'accelerometer_rotation: ' + adb(['shell', 'settings', 'get', 'system', 'accelerometer_rotation']),
+      'user_rotation: ' + adb(['shell', 'settings', 'get', 'system', 'user_rotation']),
+      'display state: ' + adb(['shell', 'dumpsys', 'display']).split('\\n')
+        .filter((line) => /mCurrentOrientation|mCurrentRotation|rotation=|DisplayDeviceInfo|OverrideInfo/i.test(line))
+        .slice(0, 35).join('\\n'),
+    ].join('\\n');
+    writeFileSync('artifacts/android-landscape-diagnostics.txt', diagnostics, 'utf8');
+    throw new Error(error.message + '\\n' + diagnostics);
+  }
   const landscape = await checkLayout(page, 'landscape/touch');
   assert.ok(landscape.width > landscape.height, 'emulator must really be in landscape orientation');
   await page.screenshot({ path: 'artifacts/kupol-android-landscape.png', type: 'png' });
   pass('Android emulator rotated to landscape and HUD remains inside the screen');
 
   // Restore portrait, then reload to verify the server-backed session resumes.
-  adb(['shell', 'settings', 'put', 'system', 'user_rotation', '0']);
-  adb(['shell', 'wm', 'size', '1080x2400']);
+  adb(['shell', 'wm', 'user-rotation', 'lock', '0']);
   await waitFor(async () => {
     const dimensions = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
     return dimensions.height > dimensions.width ? dimensions : null;
