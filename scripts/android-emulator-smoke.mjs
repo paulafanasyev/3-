@@ -5,6 +5,10 @@ import puppeteer from 'puppeteer';
 import sharp from 'sharp';
 
 const BASE = process.env.KUPOL_BASE_URL || 'http://10.0.2.2:4173';
+// This script runs on the GitHub host, while BASE is the Android emulator's
+// host-gateway address. Use localhost for host-side health probes and BASE only
+// for Chrome navigation from inside the emulator.
+const HOST_BASE = process.env.KUPOL_HEALTH_URL || 'http://127.0.0.1:4173';
 mkdirSync('artifacts', { recursive: true });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const pageErrors = [];
@@ -559,7 +563,7 @@ try {
     }
   });
 
-  const health = await fetch(`${BASE}/api/health`);
+  const health = await fetch(`${HOST_BASE}/api/health`);
   assert.equal(health.status, 200, 'production health endpoint must return HTTP 200');
   assert.equal((await health.json()).ok, true, 'production health endpoint payload');
   await page.goto(`${BASE}/kupol`, { waitUntil: 'domcontentloaded', timeout: 120_000 });
