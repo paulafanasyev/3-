@@ -21,7 +21,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: kupol-windows-release
+  group: kupol-windows-release-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
