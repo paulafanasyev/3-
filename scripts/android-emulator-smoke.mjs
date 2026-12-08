@@ -284,9 +284,24 @@ try {
   assert.equal(debuggable, '1', `Chrome CDP requires a userdebug emulator image (buildType=${buildType}, ro.debuggable=${debuggable})`);
   pass(`Android emulator image is debuggable (${buildType}, ro.debuggable=${debuggable})`);
   // Switch ADB to root before touching Chrome's private app-data directory.
-  // userdebug enables adb root, but shell mkdir is still unprivileged until this.
-  adb(['root']);
-  await waitFor(() => adb(['get-state']) === 'device', 'ADB root reconnection', 30_000, 500);
+  // adbd restarts during this command; adb may report a transient "closed" or
+  // "device offline" while the daemon switches identities. Treat only those
+  // transport errors as transient, then prove shell access is actually uid=0.
+  try {
+    const rootOutput = adb(['root']);
+    console.log('ADB root request: ' + (rootOutput || 'accepted'));
+  } catch (error) {
+    if (!/unable to connect for root|device offline|connection.*closed|daemon.*restarting/i.test(error.message)) {
+      throw error;
+    }
+    console.warn('ADB root requested; waiting for adbd to restart: ' + error.message);
+  }
+  const rootIdentity = await waitFor(() => {
+    if (adb(['get-state']) !== 'device') return null;
+    const identity = adb(['shell', 'id']);
+    return /uid=0\\(root\\)/.test(identity) ? identity : null;
+  }, 'ADB root shell after adbd restart', 60_000, 500);
+  pass('ADB root shell is ready: ' + rootIdentity);
   const chromePackageDump = adb(['shell', 'dumpsys', 'package', 'com.android.chrome']);
   const chromeDataDir = chromePackageDump.match(/dataDir\s*=\s*([^\s]+)/)?.[1]
     || '/data/user/0/com.android.chrome';
