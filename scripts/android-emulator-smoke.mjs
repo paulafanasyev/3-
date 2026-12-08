@@ -564,7 +564,32 @@ try {
 
   browser = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9222', defaultViewport: null });
   const pages = await browser.pages();
-  page = pages.find((candidate) => candidate.url().includes('/kupol')) || pages[0] || await browser.newPage();
+  const targets = browser.targets();
+  const attachableTargets = targets.filter((target) => (
+    ['page', 'webview', 'background_page'].includes(target.type())
+  ));
+  const pageTarget = attachableTargets.find((target) => target.url().includes('/kupol'))
+    || attachableTargets.find((target) => target.type() === 'webview')
+    || attachableTargets[0]
+    || null;
+  page = pages.find((candidate) => candidate.url().includes('/kupol'))
+    || pages[0]
+    || (pageTarget ? await pageTarget.page() : null);
+  const targetInventory = targets.map((target) => ({
+    type: target.type(),
+    url: target.url(),
+    urlMatchesKupol: target.url().includes('/kupol'),
+  }));
+  assert.ok(
+    page,
+    'Android Chrome DevTools did not expose an existing attachable page. Targets: '
+      + JSON.stringify(targetInventory),
+  );
+  console.log(
+    `Attached to existing Android target (type=${pageTarget?.type() || 'visible-page'}, url=${page.url()})`,
+  );
+  // Android Chrome does not support Target.createTarget consistently. Reuse the
+  // already-open tab and navigate it, rather than asking Puppeteer to create one.
   await page.goto('about:blank');
   await page.evaluateOnNewDocument(() => {
     const NativeAudio = window.Audio;
