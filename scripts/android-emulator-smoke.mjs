@@ -652,12 +652,12 @@ try {
       'wm user-rotation: ' + adb(['shell', 'wm', 'user-rotation']),
       'accelerometer_rotation: ' + adb(['shell', 'settings', 'get', 'system', 'accelerometer_rotation']),
       'user_rotation: ' + adb(['shell', 'settings', 'get', 'system', 'user_rotation']),
-      'display state: ' + adb(['shell', 'dumpsys', 'display']).split('\\n')
+      'display state: ' + adb(['shell', 'dumpsys', 'display']).split('\n')
         .filter((line) => /mCurrentOrientation|mCurrentRotation|rotation=|DisplayDeviceInfo|OverrideInfo/i.test(line))
-        .slice(0, 35).join('\\n'),
-    ].join('\\n');
+        .slice(0, 35).join('\n'),
+    ].join('\n');
     writeFileSync('artifacts/android-landscape-diagnostics.txt', diagnostics, 'utf8');
-    throw new Error(error.message + '\\n' + diagnostics);
+    throw new Error(error.message + '\n' + diagnostics);
   }
   const landscape = await checkLayout(page, 'landscape/touch');
   assert.ok(landscape.width > landscape.height, 'emulator must really be in landscape orientation');
