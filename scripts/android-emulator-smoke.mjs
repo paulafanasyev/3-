@@ -91,6 +91,85 @@ function chromeUiNodes() {
   console.warn('Android UI hierarchy unavailable: ' + lastChromeUiDumpError);
   return [];
 }
+function collectChromeProfileDiagnostics({
+  phase,
+  chromeDataDir,
+  chromeDebugDataDir,
+  chromePackageDump,
+  deviceChromeCommandLine,
+}) {
+  const safe = (label, args) => {
+    try {
+      return `${label}:\n${adb(args)}`;
+    } catch (error) {
+      return `${label}:\n<unavailable> ${error.message}`;
+    }
+  };
+  const processTable = safe('Chrome process table', ['shell', 'ps', '-A']);
+  const processLines = processTable.split('\n').filter((line) => /com\.android\.chrome|org\.chromium/i.test(line));
+  const pids = processLines
+    .map((line) => line.trim().split(/\s+/)[1])
+    .filter((pid) => /^\d+$/.test(pid || ''));
+  const processCommandLines = pids.map((pid) => safe(
+    `Chrome PID ${pid} command line`,
+    ['shell', 'cat', `/proc/${pid}/cmdline`],
+  )).join('\n');
+  const paths = [
+    ['Chrome package data directory', chromeDataDir],
+    ['Custom debugging profile', chromeDebugDataDir],
+    ['Custom profile Default directory', `${chromeDebugDataDir}/Default`],
+    ['Custom profile Preferences', `${chromeDebugDataDir}/Default/Preferences`],
+    ['Default app_chrome directory', `${chromeDataDir}/app_chrome`],
+    ['Default app_chrome profile', `${chromeDataDir}/app_chrome/Default`],
+    ['Default app_chrome Preferences', `${chromeDataDir}/app_chrome/Default/Preferences`],
+  ];
+  const pathListings = paths.map(([label, path]) => safe(
+    `${label} (${path})`,
+    ['shell', 'ls', '-la', path],
+  )).join('\n');
+  const logcat = safe('Filtered Chrome logcat', ['logcat', '-d', '-t', '1200'])
+    .split('\n')
+    .filter((line) => /chrom(e|ium)|fatal|crash|profile|prefs|sqlite|sandbox/i.test(line))
+    .slice(-120)
+    .join('\n');
+  const unixSockets = safe('Chrome-related UNIX sockets', ['shell', 'cat', '/proc/net/unix'])
+    .split('\n')
+    .filter((line) => /chrome|webview|devtools/i.test(line))
+    .join('\n');
+  const activity = safe('Android activities', ['shell', 'dumpsys', 'activity', 'activities'])
+    .split('\n')
+    .filter((line) => /mResumedActivity|topResumedActivity|com\.android\.chrome|FirstRunActivity/i.test(line))
+    .slice(-40)
+    .join('\n');
+  const ui = chromeUiNodes().join('\n');
+  const commandLine = safe('Injected Chrome command-line', ['shell', 'cat', deviceChromeCommandLine]);
+  const selinux = safe('SELinux mode', ['shell', 'getenforce']);
+  const packageMetadata = chromePackageDump
+    .split('\n')
+    .filter((line) => /dataDir|userId|appId|flags=|pkgFlags/i.test(line))
+    .join('\n');
+
+  return [
+    `Chrome profile diagnostics (${phase})`,
+    `Derived dataDir: ${chromeDataDir}`,
+    `Isolated user-data-dir: ${chromeDebugDataDir}`,
+    'Chrome package metadata:',
+    packageMetadata || '<no matching package metadata>',
+    pathListings,
+    processTable,
+    'Chrome process command lines:',
+    processCommandLines || '<no Chrome process found>',
+    unixSockets,
+    activity,
+    'Chrome UI hierarchy:',
+    ui || '<no UI nodes>',
+    commandLine,
+    selinux,
+    'Chrome-related logcat (last 120 matching lines):',
+    logcat || '<no matching logcat entries>',
+  ].join('\n\n');
+}
+
 function findChromeUiNode(pattern) {
   return chromeUiNodes().find((entry) => {
     const text = entry.match(/\btext="([^"]*)"/)?.[1] || '';
@@ -328,16 +407,41 @@ try {
   // the persisted preference before waiting for the abstract DevTools socket.
   let devToolsSocketNames = [];
   try {
-    // Close Chrome first so its isolated first-run profile is flushed to disk.
-    adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
     const preferencesPath = `${chromeDebugDataDir}/Default/Preferences`;
-    const profileListing = await waitFor(() => {
-      try {
-        return adb(['shell', 'ls', '-ln', preferencesPath]);
-      } catch {
-        return null;
-      }
-    }, 'Chrome Preferences exists at dataDir-derived default path', 30_000, 500);
+    // Capture the live Chrome process, selected profile directories, UI and logcat
+    // before force-stop. If Preferences never appears, the post-stop snapshot below
+    // preserves the evidence instead of failing before diagnostics can be written.
+    const beforeStopDiagnostics = collectChromeProfileDiagnostics({
+      phase: 'before Chrome force-stop',
+      chromeDataDir,
+      chromeDebugDataDir,
+      chromePackageDump,
+      deviceChromeCommandLine,
+    });
+    writeFileSync('artifacts/android-chrome-profile-before-stop.txt', beforeStopDiagnostics, 'utf8');
+    console.log(beforeStopDiagnostics);
+    adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
+    let profileListing;
+    try {
+      profileListing = await waitFor(() => {
+        try {
+          return adb(['shell', 'ls', '-ln', preferencesPath]);
+        } catch {
+          return null;
+        }
+      }, 'Chrome Preferences exists at dataDir-derived default path', 30_000, 500);
+    } catch (error) {
+      const afterStopDiagnostics = collectChromeProfileDiagnostics({
+        phase: 'after Chrome force-stop; Preferences wait failed',
+        chromeDataDir,
+        chromeDebugDataDir,
+        chromePackageDump,
+        deviceChromeCommandLine,
+      });
+      writeFileSync('artifacts/android-chrome-profile-failure.txt', afterStopDiagnostics, 'utf8');
+      console.error(afterStopDiagnostics);
+      throw new Error(error.message + '\n' + afterStopDiagnostics);
+    }
     // Android's toybox stat does not consistently support GNU stat's -c
     // format option. Parse the portable ls -ln output instead.
     const profileFields = profileListing.trim().split(/\s+/);
