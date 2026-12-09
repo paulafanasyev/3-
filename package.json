@@ -1,7 +1,7 @@
 {
   "name": "nuclear-gods-eye",
   "private": true,
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.7",
   "description": "Nuclear God's Eye — стратегическая игровая симуляция на 3D-глобусе. Форк God's Eye View (Bilawal Sidhu, MIT).",
   "type": "module",
   "license": "MIT",
@@ -13,7 +13,9 @@
     "type": "git",
     "url": "https://github.com/paulafanasyev/3-.git"
   },
-  "engines": { "node": ">=24.14.0 <25 || >=26 <27" },
+  "engines": {
+    "node": ">=24.14.0 <25"
+  },
   "scripts": {
     "dev": "vite",
     "dev:secure": "./scripts/dev-secure.sh",
@@ -42,12 +44,12 @@
     "pbf": "^5.1.2",
     "satellite.js": "^6.0.2",
     "three": "^0.185.0",
-    "ws": "^8.21.0"
+    "ws": "^8.23.0"
   },
   "devDependencies": {
-    "puppeteer": "^24.37.5",
-    "sharp": "^0.34.5",
-    "vite": "^6.0.0",
+    "puppeteer": "^26.0.0",
+    "sharp": "^0.35.5",
+    "vite": "^6.4.6",
     "vite-plugin-cesium": "^1.2.23"
   }
 }
