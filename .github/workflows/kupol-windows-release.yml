@@ -294,25 +294,26 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > release-notes.md <<'EOF'
-          «Купол» 1.0.0-rc.6 — Windows x64, Browser and Android Chrome QA.
+          «Купол» 1.0.0-rc.7 — Windows x64, Browser and Android Chrome QA.
 
           - Portable ZIP with Kupol.exe; Node.js is not required.
           - The packaged executable starts the local game server and opens /kupol in the browser.
           - Includes a standalone Windows-native smoke test: HTTP health, /kupol route and a real game:new WebSocket session.
           - Browser gameplay, Cesium camera, damage effects, audio and responsive layouts are gated by Chromium smoke tests.
           - Android Chrome gameplay and touch behavior are gated by Pixel 7 Pro emulator tests; this does not claim a signed native Android APK.
+          - Public WebSocket endpoints cap concurrent clients and rate-limit abusive message bursts.
 
           Extract the ZIP completely and run Kupol/Kupol.exe. If Windows SmartScreen warns about an unsigned executable, use “More info” → “Run anyway”.
           The application listens only on 127.0.0.1; it is not exposed to the network.
           EOF
-          if gh release view kupol-v1.0.0-rc.6-win --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if gh release view kupol-v1.0.0-rc.7-win --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Existing verified Windows prerelease found; preserving its published assets."
           else
-            gh release create kupol-v1.0.0-rc.6-win \
+            gh release create kupol-v1.0.0-rc.7-win \
               release/Kupol-win64.zip \
               release/Kupol-win64.zip.sha256 \
               --repo "$GITHUB_REPOSITORY" \
-              --title "«Купол» 1.0.0-rc.6 — Windows + Browser + Android QA" \
+              --title "«Купол» 1.0.0-rc.7 — Windows + Browser + Android QA" \
               --target "$GITHUB_SHA" \
               --notes-file release-notes.md \
               --prerelease
