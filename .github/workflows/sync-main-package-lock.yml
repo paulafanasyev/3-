@@ -1,0 +1,63 @@
+name: Sync package lock and verify main hotfix
+
+on:
+  push:
+    branches:
+      - fix/main-package-lock-sync-2026-12
+    paths:
+      - '.github/workflows/sync-main-package-lock.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-main-package-lock-2026-12
+  cancel-in-progress: false
+
+jobs:
+  regenerate-and-verify:
+    name: Regenerate package-lock, install and run tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out hotfix branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: fix/main-package-lock-sync-2026-12
+          persist-credentials: true
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.14.0
+          cache: npm
+
+      - name: Resolve lockfile from package.json
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+
+      - name: Verify clean locked install
+        run: npm ci --no-audit --no-fund
+
+      - name: Run complete unit suite
+        run: npm test
+
+      - name: Run game-core tests
+        run: npm run test:game
+
+      - name: Build production bundle and validate game assets
+        run: npm run build
+
+      - name: Commit synchronized lockfile
+        shell: bash
+        run: |
+          if ! git diff --quiet -- package-lock.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add package-lock.json
+            git commit -m "build: sync package-lock.json with package.json"
+            git push origin HEAD:fix/main-package-lock-sync-2026-12
+          else
+            echo "package-lock.json already synchronized"
+          fi
