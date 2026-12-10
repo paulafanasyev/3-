@@ -86,7 +86,7 @@ function chromeUiNodes() {
   if (dumpError) {
     console.warn('uiautomator returned non-zero after writing valid fresh XML; continuing with verified hierarchy');
   }
-  return [...xml.matchAll(/<node\\b[^>]*>/g)].map((match) => match[0]);
+  return [...xml.matchAll(/<node\b[^>]*>/g)].map((match) => match[0]);
 }
 
 function findChromeUiNode(pattern) {
