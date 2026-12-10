@@ -108,30 +108,6 @@ function tapChromeUiNode(node, label) {
   adb(['shell', 'input', 'tap', String(x), String(y)]);
 }
 
-async function findChromeSettingsNode(pattern, label, timeoutMs = 20_000) {
-  let attempts = 0;
-  let lastNodes = [];
-  try {
-    return await waitFor(() => {
-      lastNodes = chromeUiNodes();
-      const node = lastNodes.find((entry) => {
-        const text = entry.match(/\btext="([^"]*)"/)?.[1] || '';
-        const description = entry.match(/\bcontent-desc="([^"]*)"/)?.[1] || '';
-        const resourceId = entry.match(/\bresource-id="([^"]*)"/)?.[1] || '';
-        const visible = !/\bvisible-to-user="false"/.test(entry);
-        return visible && pattern.test(text + ' ' + description + ' ' + resourceId);
-      });
-      attempts += 1;
-      if (!node && attempts % 2 === 0) {
-        adb(['shell', 'input', 'swipe', '540', '2050', '540', '700', '450']);
-      }
-      return node || null;
-    }, label, timeoutMs, 400);
-  } catch (error) {
-    throw new Error(error.message + '\nChrome Settings UI while searching for "' + label + '":\n' + lastNodes.join('\n'));
-  }
-}
-
 async function dismissChromeOptionalPrompts() {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const noThanks = findChromeUiNode(/no thanks|not now|maybe later/i);
@@ -142,80 +118,18 @@ async function dismissChromeOptionalPrompts() {
   }
 }
 
-async function openChromeInternalUrl(url, expectedPattern, label) {
-  let addressBar = findChromeUiNode(/com\.android\.chrome:id\/url_bar/);
-  for (let attempt = 0; !addressBar && attempt < 5; attempt += 1) {
-    adb(['shell', 'input', 'keyevent', '4']);
-    await sleep(500);
-    addressBar = findChromeUiNode(/com\.android\.chrome:id\/url_bar/);
-  }
-  if (!addressBar) {
-    throw new Error('Chrome address bar is unavailable while opening ' + url + ':\n' + chromeUiNodes().join('\n'));
-  }
-
-  // Tapping Chrome's omnibox selects the current URL. Replace it with an
-  // internal Chrome page rather than relying on Android VIEW intents for
-  // chrome:// URLs (which are ignored on some Play Store builds).
-  tapChromeUiNode(addressBar, 'Chrome address bar');
-  adb(['shell', 'input', 'text', url]);
-  adb(['shell', 'input', 'keyevent', '66']);
-
-  return await waitFor(() => {
-    const nodes = chromeUiNodes();
-    return nodes.find((entry) => {
-      const text = entry.match(/\btext="([^"]*)"/)?.[1] || '';
-      const description = entry.match(/\bcontent-desc="([^"]*)"/)?.[1] || '';
-      const resourceId = entry.match(/\bresource-id="([^"]*)"/)?.[1] || '';
-      return expectedPattern.test(text + ' ' + description + ' ' + resourceId);
-    }) || null;
-  }, label, 30_000, 500);
-}
-
-async function enableChromeUsbWebDebugging() {
+async function prepareChromeRemoteDebugging() {
   await dismissChromeOptionalPrompts();
 
-  // Release Chrome builds do not expose Telemetry's private
-  // Settings > Developer tools switch. Enable the documented Android
-  // non-rooted command-line flag, then provide Chrome's command-line file.
-  await openChromeInternalUrl(
-    'chrome://flags/#enable-command-line-on-non-rooted-devices',
-    /enable command line on non-rooted devices/i,
-    'Chrome flag: Enable command line on non-rooted devices',
-  );
-
-  const defaultChoice = await findChromeSettingsNode(/\bDefault\b/i, 'Chrome command-line flag default selector', 10_000);
-  tapChromeUiNode(defaultChoice, 'Chrome command-line flag selector');
-  const enabledChoice = await findChromeSettingsNode(/\bEnabled\b/i, 'Chrome command-line flag Enabled option', 10_000);
-  tapChromeUiNode(enabledChoice, 'Enable command line on non-rooted devices');
-
-  const enabledState = await waitFor(() => {
-    const nodes = chromeUiNodes();
-    const flag = nodes.find((entry) => /enable command line on non-rooted devices/i.test(entry));
-    const enabled = nodes.find((entry) => /\btext="Enabled"/i.test(entry));
-    return flag && enabled ? { flag, enabled } : null;
-  }, 'Chrome non-rooted command-line flag enabled', 10_000, 400);
-  console.log('Chrome non-rooted command-line control:\n' + enabledState.flag + '\n' + enabledState.enabled);
-
-  // This AVD is disposable CI infrastructure. The temporary command line
-  // enables CDP only for the emulator smoke session, not for production users.
-  adb([
-    'shell', 'sh', '-c',
-    'printf "%s\\n" "_ --enable-remote-debugging --disable-fre" > /data/local/tmp/chrome-command-line && chmod 644 /data/local/tmp/chrome-command-line',
-  ]);
-  const commandLine = adb(['shell', 'cat', '/data/local/tmp/chrome-command-line']);
-  if (!commandLine.includes('--enable-remote-debugging')) {
-    throw new Error('Chrome command-line file does not contain --enable-remote-debugging: ' + commandLine);
+  // Chrome on Android exposes its normal DevTools abstract socket to ADB
+  // debugging sessions. The emulator's global ADB debugging setting is enabled
+  // before Chrome starts; do not type chrome:// URLs or depend on experimental
+  // command-line flags in the production Play Store browser.
+  const adbEnabled = adb(['shell', 'settings', 'get', 'global', 'adb_enabled']).trim();
+  if (adbEnabled !== '1') {
+    throw new Error('Android ADB debugging must be enabled before discovering Chrome DevTools; adb_enabled=' + adbEnabled);
   }
-  pass('Chrome non-rooted command line configured for the disposable emulator');
-
-  adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
-  const target = adb([
-    'shell', 'am', 'start', '-W',
-    '-a', 'android.intent.action.VIEW',
-    '-d', BASE + '/kupol',
-    '-p', 'com.android.chrome',
-  ]);
-  console.log('Chrome gameplay relaunch: ' + target.replace(/\s+/g, ' ').slice(0, 400));
+  pass('Android ADB debugging is enabled for Chrome DevTools socket discovery');
 }
 async function tapChromeFirstRunButton(pattern, label, timeoutMs = 12_000) {
   let lastUi = '';
@@ -373,16 +287,17 @@ try {
     );
   }
 
-  // Android system USB debugging does not enable Chrome CDP on production Play Store builds.
-  // Enable Chrome's own USB Web debugging setting, restart Chrome, then attach Puppeteer.
-  await enableChromeUsbWebDebugging();
+  // Connect through Chrome's standard Android ADB DevTools socket. Avoid
+  // experimental Chrome flags and omnibox input: neither is needed for the
+  // documented localabstract CDP transport on Android.
+  await prepareChromeRemoteDebugging();
 
   await waitFor(() => {
     const activity = adb(['shell', 'dumpsys', 'activity', 'activities']);
     const ps = adb(['shell', 'ps', '-A']);
     const sockets = adb(['shell', 'sh', '-c', "cat /proc/net/unix | grep -i devtools_remote || true"]);
     if (!/FirstRunActivity/.test(activity) && ps.includes('com.android.chrome') && sockets.includes('devtools_remote')) {
-      pass('Chrome USB Web debugging enabled; DevTools socket available');
+      pass('Chrome DevTools socket available through the standard Android ADB interface');
       console.log('Chrome activity ready; DevTools socket: ' + sockets.replace(/\s+/g, ' ').slice(0, 500));
       return sockets;
     }
