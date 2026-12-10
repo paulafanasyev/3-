@@ -142,30 +142,72 @@ async function dismissChromeOptionalPrompts() {
   }
 }
 
+async function openChromeInternalUrl(url, expectedPattern, label) {
+  let addressBar = findChromeUiNode(/com\.android\.chrome:id\/url_bar/);
+  for (let attempt = 0; !addressBar && attempt < 5; attempt += 1) {
+    adb(['shell', 'input', 'keyevent', '4']);
+    await sleep(500);
+    addressBar = findChromeUiNode(/com\.android\.chrome:id\/url_bar/);
+  }
+  if (!addressBar) {
+    throw new Error('Chrome address bar is unavailable while opening ' + url + ':\n' + chromeUiNodes().join('\n'));
+  }
+
+  // Tapping Chrome's omnibox selects the current URL. Replace it with an
+  // internal Chrome page rather than relying on Android VIEW intents for
+  // chrome:// URLs (which are ignored on some Play Store builds).
+  tapChromeUiNode(addressBar, 'Chrome address bar');
+  adb(['shell', 'input', 'text', url]);
+  adb(['shell', 'input', 'keyevent', '66']);
+
+  return await waitFor(() => {
+    const nodes = chromeUiNodes();
+    return nodes.find((entry) => {
+      const text = entry.match(/\btext="([^"]*)"/)?.[1] || '';
+      const description = entry.match(/\bcontent-desc="([^"]*)"/)?.[1] || '';
+      const resourceId = entry.match(/\bresource-id="([^"]*)"/)?.[1] || '';
+      return expectedPattern.test(text + ' ' + description + ' ' + resourceId);
+    }) || null;
+  }, label, 30_000, 500);
+}
+
 async function enableChromeUsbWebDebugging() {
   await dismissChromeOptionalPrompts();
 
-  // Navigate through Chrome's visible menu. Sending chrome:// URLs as Android
-  // VIEW intents can leave the current page unchanged on Play Store builds.
-  const menu = await findChromeSettingsNode(/com\.android\.chrome:id\/menu_button/, 'Chrome toolbar menu', 10_000);
-  tapChromeUiNode(menu, 'Chrome menu');
-  const settings = await findChromeSettingsNode(/\bSettings\b/i, 'Chrome menu > Settings', 10_000);
-  tapChromeUiNode(settings, 'Settings');
+  // Release Chrome builds do not expose Telemetry's private
+  // Settings > Developer tools switch. Enable the documented Android
+  // non-rooted command-line flag, then provide Chrome's command-line file.
+  await openChromeInternalUrl(
+    'chrome://flags/#enable-command-line-on-non-rooted-devices',
+    /enable command line on non-rooted devices/i,
+    'Chrome flag: Enable command line on non-rooted devices',
+  );
 
-  const developerTools = await findChromeSettingsNode(/developer tools/i, 'Chrome Settings > Developer tools');
-  tapChromeUiNode(developerTools, 'Developer tools');
+  const defaultChoice = await findChromeSettingsNode(/\bDefault\b/i, 'Chrome command-line flag default selector', 10_000);
+  tapChromeUiNode(defaultChoice, 'Chrome command-line flag selector');
+  const enabledChoice = await findChromeSettingsNode(/\bEnabled\b/i, 'Chrome command-line flag Enabled option', 10_000);
+  tapChromeUiNode(enabledChoice, 'Enable command line on non-rooted devices');
 
-  const usbDebugging = await findChromeSettingsNode(/enable usb web debugging/i, 'Chrome Developer tools > Enable USB Web debugging');
-  const checked = usbDebugging.match(/\bchecked="(true|false)"/)?.[1];
-  if (checked !== 'true') {
-    tapChromeUiNode(usbDebugging, 'Enable USB Web debugging');
-    await sleep(1_000);
-  } else {
-    console.log('Chrome USB Web debugging was already enabled');
+  const enabledState = await waitFor(() => {
+    const nodes = chromeUiNodes();
+    const flag = nodes.find((entry) => /enable command line on non-rooted devices/i.test(entry));
+    const enabled = nodes.find((entry) => /\btext="Enabled"/i.test(entry));
+    return flag && enabled ? { flag, enabled } : null;
+  }, 'Chrome non-rooted command-line flag enabled', 10_000, 400);
+  console.log('Chrome non-rooted command-line control:\n' + enabledState.flag + '\n' + enabledState.enabled);
+
+  // This AVD is disposable CI infrastructure. The temporary command line
+  // enables CDP only for the emulator smoke session, not for production users.
+  adb([
+    'shell', 'sh', '-c',
+    'printf "%s\\n" "_ --enable-remote-debugging --disable-fre" > /data/local/tmp/chrome-command-line && chmod 644 /data/local/tmp/chrome-command-line',
+  ]);
+  const commandLine = adb(['shell', 'cat', '/data/local/tmp/chrome-command-line']);
+  if (!commandLine.includes('--enable-remote-debugging')) {
+    throw new Error('Chrome command-line file does not contain --enable-remote-debugging: ' + commandLine);
   }
+  pass('Chrome non-rooted command line configured for the disposable emulator');
 
-  const related = chromeUiNodes().filter((entry) => /usb web debugging|checkable="true"|class="android\.widget\.Switch"/i.test(entry));
-  console.log('Chrome USB debugging controls after tap:\n' + related.join('\n'));
   adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
   const target = adb([
     'shell', 'am', 'start', '-W',
@@ -514,7 +556,35 @@ try {
   pass('Android screenshots and emulator evidence saved');
   console.log('ANDROID EMULATOR SMOKE PASS');
 } catch (error) {
-  console.error(`ANDROID EMULATOR SMOKE FAIL: ${error.stack || error}`);
+  console.error(\`ANDROID EMULATOR SMOKE FAIL: \${error.stack || error}\`);
+  try {
+    mkdirSync('artifacts', { recursive: true });
+    let activity = 'unavailable';
+    let ui = 'unavailable';
+    let logcat = 'unavailable';
+    let screenshot = 'not captured';
+    try { activity = adb(['shell', 'dumpsys', 'activity', 'activities']).split('\n').slice(0, 80).join('\n'); } catch (diagnosticError) { activity = String(diagnosticError); }
+    try { ui = chromeUiNodes().join('\n') || 'UI hierarchy empty'; } catch (diagnosticError) { ui = String(diagnosticError); }
+    try {
+      logcat = adb(['logcat', '-d', '-t', '800']).split('\n')
+        .filter((line) => /chrom(e|ium)|devtools|fatal|exception|crash|AndroidRuntime/i.test(line))
+        .slice(-160).join('\n');
+    } catch (diagnosticError) { logcat = String(diagnosticError); }
+    try {
+      writeFileSync('artifacts/kupol-android-failure.png', execFileSync('adb', ['exec-out', 'screencap', '-p'], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 15_000 }));
+      screenshot = 'artifacts/kupol-android-failure.png';
+    } catch (diagnosticError) { screenshot = 'capture failed: ' + String(diagnosticError); }
+    writeFileSync('artifacts/kupol-android-failure.txt', [
+      'Failure: ' + (error.stack || error),
+      'Screenshot: ' + screenshot,
+      'Activity snapshot:\n' + activity,
+      'Chrome UI hierarchy:\n' + ui,
+      'Filtered logcat:\n' + logcat,
+    ].join('\n\n'));
+    console.log('Android failure diagnostics saved: ' + screenshot + ', artifacts/kupol-android-failure.txt');
+  } catch (diagnosticError) {
+    console.warn('Could not save Android failure diagnostics: ' + String(diagnosticError));
+  }
   process.exitCode = 1;
 } finally {
   if (browser) await browser.disconnect().catch(() => {});
