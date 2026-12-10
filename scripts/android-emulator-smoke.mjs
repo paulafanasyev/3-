@@ -556,7 +556,7 @@ try {
   pass('Android screenshots and emulator evidence saved');
   console.log('ANDROID EMULATOR SMOKE PASS');
 } catch (error) {
-  console.error(\`ANDROID EMULATOR SMOKE FAIL: \${error.stack || error}\`);
+  console.error('ANDROID EMULATOR SMOKE FAIL: ' + (error.stack || error));
   try {
     mkdirSync('artifacts', { recursive: true });
     let activity = 'unavailable';
