@@ -171,11 +171,27 @@ try {
   assert(hanoiValue !== null, 'offline city catalogue finds Hanoi');
   await page.select('#k-nrange-city-results', hanoiValue);
   await page.waitForFunction(() => document.querySelector('[data-status]')?.textContent.includes('Выбран город: Hanoi'));
-  await page.waitForFunction(() => {
-    const probe = window.__KUPOL_QA__?.snapshot();
-    return probe?.target?.name === 'Hanoi' && probe?.camera?.aimDot > 0.97
-      && probe?.camera?.height > 0 && probe.camera.height < 1_000_000;
-  }, { timeout: 20000 });
+  try {
+    await page.waitForFunction(() => {
+      const probe = window.__KUPOL_QA__?.snapshot();
+      return probe?.target?.name === 'Hanoi' && probe?.camera?.aimDot > 0.97
+        && probe?.camera?.height > 0 && probe.camera.height < 1_000_000;
+    }, { timeout: 20000 });
+  } catch (error) {
+    const diagnostic = await page.evaluate(() => ({
+      probe: window.__KUPOL_QA__?.snapshot() ?? null,
+      camera: window.viewer?.camera ? {
+        position: window.viewer.camera.positionWC?.toString?.() ?? null,
+        direction: window.viewer.camera.directionWC?.toString?.() ?? null,
+        heading: window.viewer.camera.heading,
+        pitch: window.viewer.camera.pitch,
+      } : null,
+      status: document.querySelector('[data-status]')?.textContent ?? null,
+    }));
+    mkdirSync('artifacts', { recursive: true });
+    await page.screenshot({ path: 'artifacts/nuclear-range-smoke.png', fullPage: true });
+    throw new Error(`Cesium camera did not reach the Hanoi QA gate: ${error.message}; diagnostic=${JSON.stringify(diagnostic)}`);
+  }
   const cameraProbe = await page.evaluate(() => window.__KUPOL_QA__.snapshot());
   assert(cameraProbe.camera.aimDot > 0.97, `Cesium camera actually aims at Hanoi (dot=${cameraProbe.camera.aimDot.toFixed(4)})`);
   assert(cameraProbe.camera.height > 0 && cameraProbe.camera.height < 1_000_000, 'camera reached city-scale altitude rather than remaining at the global start view');
