@@ -64,9 +64,29 @@ function dismissPixelLauncherAnr() {
 }
 
 function chromeUiNodes() {
-  adb(['shell', 'uiautomator', 'dump', '/sdcard/kupol-chrome-ui.xml']);
-  const xml = adb(['shell', 'cat', '/sdcard/kupol-chrome-ui.xml']);
-  return [...xml.matchAll(/<node\b[^>]*>/g)].map((match) => match[0]);
+  const dumpPath = '/sdcard/kupol-chrome-ui.xml';
+  // Some Android 15 Play Store emulator images write a valid hierarchy but
+  // return a non-zero shell status from uiautomator. Remove stale output first,
+  // then accept that status only when this invocation produced valid XML.
+  adb(['shell', 'rm', '-f', dumpPath]);
+  let dumpError = null;
+  try {
+    adb(['shell', 'uiautomator', 'dump', dumpPath]);
+  } catch (error) {
+    dumpError = error;
+  }
+  const xml = adb(['shell', 'cat', dumpPath]);
+  if (!xml.includes('<hierarchy') || !xml.includes('</hierarchy>')) {
+    throw new Error(
+      'uiautomator did not produce a valid fresh hierarchy'
+      + (dumpError ? ': ' + dumpError.message : '')
+      + '\\n' + xml.slice(0, 2_000),
+    );
+  }
+  if (dumpError) {
+    console.warn('uiautomator returned non-zero after writing valid fresh XML; continuing with verified hierarchy');
+  }
+  return [...xml.matchAll(/<node\\b[^>]*>/g)].map((match) => match[0]);
 }
 
 function findChromeUiNode(pattern) {
