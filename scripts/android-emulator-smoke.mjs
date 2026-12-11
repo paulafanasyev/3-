@@ -121,15 +121,49 @@ async function dismissChromeOptionalPrompts() {
 async function prepareChromeRemoteDebugging() {
   await dismissChromeOptionalPrompts();
 
-  // Chrome on Android exposes its normal DevTools abstract socket to ADB
-  // debugging sessions. The emulator's global ADB debugging setting is enabled
-  // before Chrome starts; do not type chrome:// URLs or depend on experimental
-  // command-line flags in the production Play Store browser.
   const adbEnabled = adb(['shell', 'settings', 'get', 'global', 'adb_enabled']).trim();
   if (adbEnabled !== '1') {
     throw new Error('Android ADB debugging must be enabled before discovering Chrome DevTools; adb_enabled=' + adbEnabled);
   }
   pass('Android ADB debugging is enabled for Chrome DevTools socket discovery');
+
+  // Official production Chrome builds ignore /data/local/tmp/chrome-command-line
+  // until this chrome://flags setting is explicitly enabled. The command-line
+  // file's argv[0] must be "_" on non-rooted Android builds.
+  adb(['shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d',
+    'chrome://flags/#enable-command-line-on-non-rooted-devices', '-p', 'com.android.chrome']);
+  const flagNode = await waitFor(() => findChromeUiNode(/enable command line on non-rooted devices/i),
+    'Chrome command-line flag settings row', 30_000, 750);
+  tapChromeUiNode(flagNode, 'Open Enable command line on non-rooted devices');
+  await sleep(500);
+
+  let nodes = chromeUiNodes();
+  let enabledNode = nodes.find((entry) => /\\btext="Enabled"\\b/i.test(entry));
+  if (!enabledNode) {
+    const label = findChromeUiNode(/enable command line on non-rooted devices/i);
+    const bounds = label?.match(/\\bbounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"/);
+    const centerY = bounds ? (Number(bounds[2]) + Number(bounds[4])) / 2 : 0;
+    const defaults = nodes.filter((entry) => /\\btext="Default"\\b/i.test(entry));
+    const nearest = defaults.sort((a, b) => {
+      const ay = a.match(/\\bbounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"/);
+      const by = b.match(/\\bbounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"/);
+      return Math.abs((ay ? (Number(ay[2]) + Number(ay[4])) / 2 : 1e9) - centerY)
+        - Math.abs((by ? (Number(by[2]) + Number(by[4])) / 2 : 1e9) - centerY);
+    })[0];
+    if (!nearest) throw new Error('Chrome command-line flag dropdown was not exposed in the accessibility tree');
+    tapChromeUiNode(nearest, 'Open command-line flag dropdown');
+    enabledNode = await waitFor(() => chromeUiNodes().find((entry) => /\\btext="Enabled"\\b/i.test(entry)),
+      'Enabled option for Chrome command-line flag', 10_000, 500);
+  }
+  tapChromeUiNode(enabledNode, 'Enable command line on non-rooted devices');
+  pass('Chrome command-line support enabled in chrome://flags');
+
+  // Restart after the flag has been persisted, then relaunch the game with the
+  // underscore-prefixed command line already installed in /data/local/tmp.
+  adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
+  const launch = adb(['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW',
+    '-d', `${BASE}/kupol`, '-p', 'com.android.chrome']);
+  console.log('Chrome relaunch after enabling command-line support: ' + launch.replace(/\\s+/g, ' ').slice(0, 500));
 }
 async function tapChromeFirstRunButton(pattern, label, timeoutMs = 12_000) {
   let lastUi = '';
@@ -231,7 +265,7 @@ try {
   // writing /data/local/tmp/chrome-command-line. Without that flag, Chrome
   // reads a protected /data/local path and the shell cannot write it.
   adb(['shell', 'am', 'set-debug-app', '--persistent', 'com.android.chrome']);
-  adb(['shell', 'echo chrome --remote-debugging-port=9222 > /data/local/tmp/chrome-command-line']);
+  adb(['shell', 'echo "_ --remote-debugging-port=9222" > /data/local/tmp/chrome-command-line']);
   const chromeCommandLine = adb(['shell', 'cat', '/data/local/tmp/chrome-command-line']);
   assert.match(chromeCommandLine, /--remote-debugging-port=9222/, 'Chrome remote debugging flag must be installed before launch');
   pass('Chrome remote debugging command line configured before app launch');
