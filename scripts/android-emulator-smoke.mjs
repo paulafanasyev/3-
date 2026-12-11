@@ -130,8 +130,14 @@ async function prepareChromeRemoteDebugging() {
   // Official production Chrome builds ignore /data/local/tmp/chrome-command-line
   // until this chrome://flags setting is explicitly enabled. The command-line
   // file's argv[0] must be "_" on non-rooted Android builds.
-  adb(['shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d',
-    'chrome://flags/#enable-command-line-on-non-rooted-devices', '-p', 'com.android.chrome']);
+  // Chrome does not register chrome:// as an external Android intent scheme.
+  // Navigate through the already-running browser's omnibox instead.
+  const omnibox = await waitFor(() => findChromeUiNode(/com\\.android\\.chrome:id\\/(url_bar|location_bar)/i),
+    'Chrome omnibox', 15_000, 500);
+  tapChromeUiNode(omnibox, 'Focus Chrome omnibox for internal flags page');
+  adb(['shell', 'input', 'keyevent', 'KEYCODE_CTRL_L']);
+  adb(['shell', 'input', 'text', 'chrome://flags/#enable-command-line-on-non-rooted-devices']);
+  adb(['shell', 'input', 'keyevent', 'KEYCODE_ENTER']);
   const flagNode = await waitFor(() => findChromeUiNode(/enable command line on non-rooted devices/i),
     'Chrome command-line flag settings row', 30_000, 750);
   tapChromeUiNode(flagNode, 'Open Enable command line on non-rooted devices');
