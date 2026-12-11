@@ -135,7 +135,6 @@ async function prepareChromeRemoteDebugging() {
   const omnibox = await waitFor(() => findChromeUiNode(/url_bar|location_bar/i),
     'Chrome omnibox', 15_000, 500);
   tapChromeUiNode(omnibox, 'Focus Chrome omnibox for internal flags page');
-  adb(['shell', 'input', 'keyevent', 'KEYCODE_CTRL_L']);
   adb(['shell', 'input', 'text', 'chrome://flags/#enable-command-line-on-non-rooted-devices']);
   adb(['shell', 'input', 'keyevent', 'KEYCODE_ENTER']);
   const flagNode = await waitFor(() => findChromeUiNode(/enable command line on non-rooted devices/i),
