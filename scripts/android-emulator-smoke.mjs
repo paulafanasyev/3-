@@ -138,21 +138,21 @@ async function prepareChromeRemoteDebugging() {
   await sleep(500);
 
   let nodes = chromeUiNodes();
-  let enabledNode = nodes.find((entry) => /\\btext="Enabled"\\b/i.test(entry));
+  let enabledNode = nodes.find((entry) => /\btext="Enabled"\b/i.test(entry));
   if (!enabledNode) {
     const label = findChromeUiNode(/enable command line on non-rooted devices/i);
-    const bounds = label?.match(/\\bbounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"/);
+    const bounds = label?.match(/\bbounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
     const centerY = bounds ? (Number(bounds[2]) + Number(bounds[4])) / 2 : 0;
-    const defaults = nodes.filter((entry) => /\\btext="Default"\\b/i.test(entry));
+    const defaults = nodes.filter((entry) => /\btext="Default"\b/i.test(entry));
     const nearest = defaults.sort((a, b) => {
-      const ay = a.match(/\\bbounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"/);
-      const by = b.match(/\\bbounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"/);
+      const ay = a.match(/\bbounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+      const by = b.match(/\bbounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
       return Math.abs((ay ? (Number(ay[2]) + Number(ay[4])) / 2 : 1e9) - centerY)
         - Math.abs((by ? (Number(by[2]) + Number(by[4])) / 2 : 1e9) - centerY);
     })[0];
     if (!nearest) throw new Error('Chrome command-line flag dropdown was not exposed in the accessibility tree');
     tapChromeUiNode(nearest, 'Open command-line flag dropdown');
-    enabledNode = await waitFor(() => chromeUiNodes().find((entry) => /\\btext="Enabled"\\b/i.test(entry)),
+    enabledNode = await waitFor(() => chromeUiNodes().find((entry) => /\btext="Enabled"\b/i.test(entry)),
       'Enabled option for Chrome command-line flag', 10_000, 500);
   }
   tapChromeUiNode(enabledNode, 'Enable command line on non-rooted devices');
@@ -163,7 +163,7 @@ async function prepareChromeRemoteDebugging() {
   adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
   const launch = adb(['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW',
     '-d', `${BASE}/kupol`, '-p', 'com.android.chrome']);
-  console.log('Chrome relaunch after enabling command-line support: ' + launch.replace(/\\s+/g, ' ').slice(0, 500));
+  console.log('Chrome relaunch after enabling command-line support: ' + launch.replace(/\s+/g, ' ').slice(0, 500));
 }
 async function tapChromeFirstRunButton(pattern, label, timeoutMs = 12_000) {
   let lastUi = '';
