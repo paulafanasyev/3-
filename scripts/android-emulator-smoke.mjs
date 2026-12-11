@@ -227,6 +227,14 @@ try {
   // wait for that socket, and only then create the host-side ADB forward.
   adb(['shell', 'settings', 'put', 'global', 'development_settings_enabled', '1']);
   adb(['shell', 'settings', 'put', 'global', 'adb_enabled', '1']);
+  // Chrome's release package does not expose its DevTools socket merely because
+  // ADB debugging is enabled. Mark the app debuggable before launch, then write
+  // the supported Android command-line file so Chrome starts its CDP endpoint.
+  adb(['shell', 'am', 'set-debug-app', '--persistent', 'com.android.chrome']);
+  adb(['shell', 'sh', '-c', "printf '%s\\n' 'chrome --remote-debugging-port=9222' > /data/local/tmp/chrome-command-line"]);
+  const chromeCommandLine = adb(['shell', 'cat', '/data/local/tmp/chrome-command-line']);
+  assert.match(chromeCommandLine, /--remote-debugging-port=9222/, 'Chrome remote debugging flag must be installed before launch');
+  pass('Chrome remote debugging command line configured before app launch');
   adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
   const launch = adb(['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', `${BASE}/kupol`, '-p', 'com.android.chrome']);
   console.log(`Chrome launch result: ${launch.replace(/\s+/g, ' ').slice(0, 500)}`);
@@ -503,4 +511,8 @@ try {
   process.exitCode = 1;
 } finally {
   if (browser) await browser.disconnect().catch(() => {});
+  // The emulator is disposable, but leave no persistent debug-app setting or
+  // command-line override behind if this script is reused on a developer device.
+  try { adb(['shell', 'am', 'clear-debug-app']); } catch { /* emulator may already be shutting down */ }
+  try { adb(['shell', 'rm', '-f', '/data/local/tmp/chrome-command-line']); } catch { /* emulator may already be shutting down */ }
 }
