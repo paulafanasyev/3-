@@ -132,7 +132,7 @@ async function prepareChromeRemoteDebugging() {
   // file's argv[0] must be "_" on non-rooted Android builds.
   // Chrome does not register chrome:// as an external Android intent scheme.
   // Navigate through the already-running browser's omnibox instead.
-  const omnibox = await waitFor(() => findChromeUiNode(/com[.]android[.]chrome:id[.](url_bar|location_bar)/i),
+  const omnibox = await waitFor(() => findChromeUiNode(/url_bar|location_bar/i),
     'Chrome omnibox', 15_000, 500);
   tapChromeUiNode(omnibox, 'Focus Chrome omnibox for internal flags page');
   adb(['shell', 'input', 'keyevent', 'KEYCODE_CTRL_L']);
