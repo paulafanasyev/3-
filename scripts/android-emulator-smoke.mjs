@@ -231,7 +231,7 @@ try {
   // ADB debugging is enabled. Mark the app debuggable before launch, then write
   // the supported Android command-line file so Chrome starts its CDP endpoint.
   adb(['shell', 'am', 'set-debug-app', '--persistent', 'com.android.chrome']);
-  adb(['shell', 'sh', '-c', "printf '%s\\n' 'chrome --remote-debugging-port=9222' > /data/local/tmp/chrome-command-line"]);
+  adb(['shell', 'echo chrome --remote-debugging-port=9222 > /data/local/tmp/chrome-command-line']);
   const chromeCommandLine = adb(['shell', 'cat', '/data/local/tmp/chrome-command-line']);
   assert.match(chromeCommandLine, /--remote-debugging-port=9222/, 'Chrome remote debugging flag must be installed before launch');
   pass('Chrome remote debugging command line configured before app launch');
