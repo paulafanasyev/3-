@@ -132,11 +132,18 @@ async function prepareChromeRemoteDebugging() {
   // file's argv[0] must be "_" on non-rooted Android builds.
   // Chrome does not register chrome:// as an external Android intent scheme.
   // Navigate through the already-running browser's omnibox instead.
-  const omnibox = await waitFor(() => findChromeUiNode(/url_bar|location_bar/i),
-    'Chrome omnibox', 15_000, 500);
-  tapChromeUiNode(omnibox, 'Focus Chrome omnibox for internal flags page');
-  adb(['shell', 'input', 'text', 'chrome://flags/#enable-command-line-on-non-rooted-devices']);
-  adb(['shell', 'input', 'keyevent', 'KEYCODE_ENTER']);
+  // Open the internal Chrome URL through Chrome's explicit activity. Android
+  // input text drops URL punctuation on this emulator image; the previous run
+  // silently searched for "chrome" instead of opening the flags page. An
+  // explicit component bypasses Android's external chrome:// intent resolver.
+  const flagsUrl = 'chrome://flags/#enable-command-line-on-non-rooted-devices';
+  const flagsLaunch = adb([
+    'shell', 'am', 'start', '-W',
+    '-a', 'android.intent.action.VIEW',
+    '-d', flagsUrl,
+    '-n', 'com.android.chrome/org.chromium.chrome.browser.ChromeTabbedActivity',
+  ]);
+  console.log('Chrome internal flags launch: ' + flagsLaunch.replace(/\\s+/g, ' ').slice(0, 500));
   const flagNode = await waitFor(() => findChromeUiNode(/enable command line on non-rooted devices/i),
     'Chrome command-line flag settings row', 30_000, 750);
   tapChromeUiNode(flagNode, 'Open Enable command line on non-rooted devices');
@@ -334,9 +341,8 @@ try {
     );
   }
 
-  // Connect through Chrome's standard Android ADB DevTools socket. Avoid
-  // experimental Chrome flags and omnibox input: neither is needed for the
-  // documented localabstract CDP transport on Android.
+  // Connect through Chrome's standard Android ADB DevTools socket after
+  // explicitly enabling command-line support for non-rooted production builds.
   await prepareChromeRemoteDebugging();
 
   await waitFor(() => {
