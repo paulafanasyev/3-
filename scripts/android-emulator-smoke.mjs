@@ -227,11 +227,12 @@ try {
   // wait for that socket, and only then create the host-side ADB forward.
   adb(['shell', 'settings', 'put', 'global', 'development_settings_enabled', '1']);
   adb(['shell', 'settings', 'put', 'global', 'adb_enabled', '1']);
-  // Chrome for Android reads startup flags from /data/local/chrome-command-line.
-  // Write the file before a cold launch, then verify its contents before opening
-  // Chrome so the standard localabstract DevTools socket can be discovered.
-  adb(['shell', 'echo chrome --remote-debugging-port=9222 > /data/local/chrome-command-line']);
-  const chromeCommandLine = adb(['shell', 'cat', '/data/local/chrome-command-line']);
+  // Chromium's ChromeDriver implementation sets the app debug flag before
+  // writing /data/local/tmp/chrome-command-line. Without that flag, Chrome
+  // reads a protected /data/local path and the shell cannot write it.
+  adb(['shell', 'am', 'set-debug-app', '--persistent', 'com.android.chrome']);
+  adb(['shell', 'echo chrome --remote-debugging-port=9222 > /data/local/tmp/chrome-command-line']);
+  const chromeCommandLine = adb(['shell', 'cat', '/data/local/tmp/chrome-command-line']);
   assert.match(chromeCommandLine, /--remote-debugging-port=9222/, 'Chrome remote debugging flag must be installed before launch');
   pass('Chrome remote debugging command line configured before app launch');
   adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
@@ -513,5 +514,5 @@ try {
   // The emulator is disposable, but leave no persistent debug-app setting or
   // command-line override behind if this script is reused on a developer device.
   try { adb(['shell', 'am', 'clear-debug-app']); } catch { /* emulator may already be shutting down */ }
-  try { adb(['shell', 'rm', '-f', '/data/local/chrome-command-line']); } catch { /* emulator may already be shutting down */ }
+  try { adb(['shell', 'rm', '-f', '/data/local/tmp/chrome-command-line']); } catch { /* emulator may already be shutting down */ }
 }
