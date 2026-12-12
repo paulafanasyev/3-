@@ -148,7 +148,7 @@ async function prepareChromeRemoteDebugging() {
   adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
   await waitFor(() => {
     const processes = adb(['shell', 'ps', '-A']);
-    return !processes.split('\\n').some((line) => /com\\.android\\.chrome(?::|\\s|$)/.test(line));
+    return !processes.split(/\r?\n/).some((line) => /com\.android\.chrome(?::|\s|$)/.test(line));
   }, 'Chrome process to stop before internal flags navigation', 10_000, 250);
 
   const flagsUrl = 'chrome://flags/#enable-command-line-on-non-rooted-devices';
