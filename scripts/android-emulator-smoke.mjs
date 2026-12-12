@@ -128,8 +128,23 @@ async function dismissChromeOptionalPrompts() {
   }
 }
 
+async function dismissChromePrivacyPrompts() {
+  // Recent Chrome Play Store images show a separate Enhanced ad privacy
+  // interstitial after the first-run/sign-in flow. It is not part of
+  // FirstRunActivity, so the onboarding loop above can finish while this
+  // native modal still blocks chrome://flags navigation.
+  for ( (let attempt = 0; attempt < 5; attempt += 1) {
+    const acknowledge = findChromeUiNode(/got it|ack_button/i);
+    if (!acknowledge) break;
+    tapChromeUiNode(acknowledge, 'Dismiss Chrome privacy notice');
+    pass('Dismissed Chrome privacy notice');
+    await sleep(800);
+  }
+}
+
 async function prepareChromeRemoteDebugging() {
   await dismissChromeOptionalPrompts();
+  await dismissChromePrivacyPrompts();
 
   const adbEnabled = adb(['shell', 'settings', 'get', 'global', 'adb_enabled']).trim();
   if (adbEnabled !== '1') {
