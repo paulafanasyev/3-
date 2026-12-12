@@ -128,23 +128,73 @@ async function dismissChromeOptionalPrompts() {
   }
 }
 
-async function dismissChromePrivacyPrompts() {
-  // Recent Chrome Play Store images show a separate Enhanced ad privacy
-  // interstitial after the first-run/sign-in flow. It is not part of
-  // FirstRunActivity, so the onboarding loop above can finish while this
-  // native modal still blocks chrome://flags navigation.
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const acknowledge = findChromeUiNode(/got it|ack_button/i);
-    if (!acknowledge) break;
-    tapChromeUiNode(acknowledge, 'Dismiss Chrome privacy notice');
-    pass('Dismissed Chrome privacy notice');
-    await sleep(800);
+async function waitForChromeFlagsSettingsRow(timeoutMs = 30_000) {
+  // The Enhanced ad privacy modal can appear *after* FirstRunActivity has
+  // ended. Poll fresh accessibility dumps after launching chrome://flags so
+  // a late native prompt cannot remain above the flags page unnoticed.
+  const deadline = Date.now() + timeoutMs;
+  let lastNodes = [];
+  let lastDumpError = '';
+
+  while (Date.now() < deadline) {
+    try {
+      lastNodes = chromeUiNodes();
+      lastDumpError = '';
+    } catch (error) {
+      lastDumpError = error.message;
+      await sleep(750);
+      continue;
+    }
+
+    const privacyAcknowledge = lastNodes.find((entry) => {
+      const text = entry.match(/\btext="([^"]*)"/)?.[1] || '';
+      const description = entry.match(/\bcontent-desc="([^"]*)"/)?.[1] || '';
+      const resourceId = entry.match(/\bresource-id="([^"]*)"/)?.[1] || '';
+      return !/\bvisible-to-user="false"/.test(entry)
+        && /got it|ack_button/i.test(text + ' ' + description + ' ' + resourceId);
+    });
+    if (privacyAcknowledge) {
+      tapChromeUiNode(privacyAcknowledge, 'Dismiss Chrome privacy notice');
+      pass('Dismissed Chrome privacy notice');
+      await sleep(800);
+      continue;
+    }
+
+    const optionalPrompt = lastNodes.find((entry) => {
+      const text = entry.match(/\btext="([^"]*)"/)?.[1] || '';
+      const description = entry.match(/\bcontent-desc="([^"]*)"/)?.[1] || '';
+      const resourceId = entry.match(/\bresource-id="([^"]*)"/)?.[1] || '';
+      return !/\bvisible-to-user="false"/.test(entry)
+        && /no thanks|not now|maybe later|negative_button/i.test(text + ' ' + description + ' ' + resourceId);
+    });
+    if (optionalPrompt) {
+      tapChromeUiNode(optionalPrompt, 'Dismiss optional Chrome prompt');
+      pass('Dismissed optional Chrome prompt while waiting for flags');
+      await sleep(800);
+      continue;
+    }
+
+    const flagNode = lastNodes.find((entry) => {
+      const text = entry.match(/\btext="([^"]*)"/)?.[1] || '';
+      const description = entry.match(/\bcontent-desc="([^"]*)"/)?.[1] || '';
+      const resourceId = entry.match(/\bresource-id="([^"]*)"/)?.[1] || '';
+      return !/\bvisible-to-user="false"/.test(entry)
+        && /enable command line on non-rooted devices/i.test(text + ' ' + description + ' ' + resourceId);
+    });
+    if (flagNode) return flagNode;
+
+    await sleep(750);
   }
+
+  throw new Error(
+    'Timed out waiting for Chrome command-line flag settings row after dismissing native prompts'
+    + (lastDumpError ? ': ' + lastDumpError : '')
+    + '\nLast Chrome UI nodes:\n' + (lastNodes.join('\n') || 'UI hierarchy empty/unavailable'),
+  );
 }
 
 async function prepareChromeRemoteDebugging() {
   await dismissChromeOptionalPrompts();
-  await dismissChromePrivacyPrompts();
 
   const adbEnabled = adb(['shell', 'settings', 'get', 'global', 'adb_enabled']).trim();
   if (adbEnabled !== '1') {
@@ -174,8 +224,7 @@ async function prepareChromeRemoteDebugging() {
     '-n', 'com.android.chrome/org.chromium.chrome.browser.ChromeTabbedActivity',
   ]);
   console.log('Chrome internal flags launch: ' + flagsLaunch.replace(/\\s+/g, ' ').slice(0, 500));
-  const flagNode = await waitFor(() => findChromeUiNode(/enable command line on non-rooted devices/i),
-    'Chrome command-line flag settings row', 30_000, 750);
+  const flagNode = await waitForChromeFlagsSettingsRow(30_000);
   tapChromeUiNode(flagNode, 'Open Enable command line on non-rooted devices');
   await sleep(500);
 
