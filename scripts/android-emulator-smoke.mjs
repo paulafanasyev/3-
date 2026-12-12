@@ -44,7 +44,17 @@ async function waitFor(fn, label, timeoutMs = 60_000, intervalMs = 300) {
 }
 
 function dismissPixelLauncherAnr() {
-  const nodes = chromeUiNodes();
+  // Chrome's first cold launch can temporarily own the foreground while
+  // Android has not yet exposed an accessibility hierarchy. This recovery is
+  // optional: onboarding below has its own bounded UI-dump retries. Do not let
+  // a missing hierarchy abort the Chrome first-run flow before it can run.
+  let nodes;
+  try {
+    nodes = chromeUiNodes();
+  } catch (error) {
+    console.log('Pixel Launcher ANR check deferred: Android UI hierarchy is not ready (' + error.message.split('\\n')[0] + ')');
+    return false;
+  }
   const dialog = nodes.find((entry) => /Pixel Launcher isn't responding/i.test(entry));
   if (!dialog) return false;
 
