@@ -140,12 +140,17 @@ async function prepareChromeRemoteDebugging() {
   // Official production Chrome builds ignore /data/local/tmp/chrome-command-line
   // until this chrome://flags setting is explicitly enabled. The command-line
   // file's argv[0] must be "_" on non-rooted Android builds.
-  // Chrome does not register chrome:// as an external Android intent scheme.
-  // Navigate through the already-running browser's omnibox instead.
-  // Open the internal Chrome URL through Chrome's explicit activity. Android
-  // input text drops URL punctuation on this emulator image; the previous run
-  // silently searched for "chrome" instead of opening the flags page. An
-  // explicit component bypasses Android's external chrome:// intent resolver.
+  // A VIEW intent delivered to an already-running ChromeTabbedActivity can
+  // be ignored for internal chrome:// URLs. Run #60 left /kupol in the foreground
+  // after am start reported that the intent was delivered to the existing task.
+  // Stop Chrome completely so the explicit component receives the flags URL
+  // during a fresh activity launch; the accessibility check below verifies it.
+  adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
+  await waitFor(() => {
+    const processes = adb(['shell', 'ps', '-A']);
+    return !processes.split('\\n').some((line) => /com\\.android\\.chrome(?::|\\s|$)/.test(line));
+  }, 'Chrome process to stop before internal flags navigation', 10_000, 250);
+
   const flagsUrl = 'chrome://flags/#enable-command-line-on-non-rooted-devices';
   const flagsLaunch = adb([
     'shell', 'am', 'start', '-W',
