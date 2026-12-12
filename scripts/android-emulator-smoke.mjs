@@ -128,24 +128,43 @@ async function dismissChromeOptionalPrompts() {
   }
 }
 
+function findChromeOmniboxInput() {
+  // Match the actual editable URL field, not its non-editable parent
+  // location_bar container (the parent may include the security icon).
+  return chromeUiNodes().find((entry) => (
+    /resource-id="com\.android\.chrome:id\/url_bar"/.test(entry)
+    && /class="android\.widget\.EditText"/.test(entry)
+    && !/visible-to-user="false"/.test(entry)
+  )) || null;
+}
+
 async function navigateChromeFlagsPage(flagsUrl, reason) {
-  // After the privacy notice is acknowledged, keep Chrome in the same process.
-  // A cold restart shows the notice again on this Play Store image. Send a new
-  // explicit VIEW intent to the live Chrome activity and verify the flags row.
-  const launch = adb([
-    'shell', 'am', 'start', '-W',
-    '-a', 'android.intent.action.VIEW',
-    '-d', flagsUrl,
-    '-n', 'com.android.chrome/org.chromium.chrome.browser.ChromeTabbedActivity',
-  ]);
-  console.log('Chrome flags navigation (' + reason + '): ' + launch.replace(/\s+/g, ' ').slice(0, 500));
+  // VIEW intents to Chrome's already-running top activity are acknowledged by
+  // Android but leave the original /kupol tab unchanged. Navigate through the
+  // editable URL EditText, then verify the address itself before checking flags.
+  const omnibox = await waitFor(
+    () => findChromeOmniboxInput(),
+    'Chrome editable URL field',
+    15_000,
+    500,
+  );
+  tapChromeUiNode(omnibox, 'Focus editable Chrome URL field');
+  adb(['shell', 'input', 'text', flagsUrl]);
+  adb(['shell', 'input', 'keyevent', 'KEYCODE_ENTER']);
+
+  await waitFor(() => {
+    const node = findChromeOmniboxInput();
+    const value = node?.match(/\btext="([^"]*)"/)?.[1] || '';
+    return /chrome:\/\/flags/i.test(value) ? node : null;
+  }, 'Chrome omnibox to contain chrome://flags', 10_000, 300);
+  pass('Chrome omnibox navigated to chrome://flags (' + reason + ')');
   await sleep(800);
 }
 
 async function waitForChromeFlagsSettingsRow(flagsUrl, timeoutMs = 30_000) {
   // The Enhanced ad privacy modal can appear after FirstRunActivity has ended.
-  // Dismiss it in the live Chrome process, then send the internal URL again.
-  // Do not force-stop Chrome here: that re-triggers the native privacy notice.
+  // Dismiss it in the live Chrome process, then type the internal URL into the
+  // actual editable URL field; a VIEW intent alone does not navigate this task.
   const deadline = Date.now() + timeoutMs;
   let lastNodes = [];
   let lastDumpError = '';
@@ -171,7 +190,7 @@ async function waitForChromeFlagsSettingsRow(flagsUrl, timeoutMs = 30_000) {
       tapChromeUiNode(privacyAcknowledge, 'Dismiss Chrome privacy notice');
       pass('Dismissed Chrome privacy notice');
       await sleep(800);
-      await navigateChromeFlagsPage(flagsUrl, 'in the existing Chrome process after privacy consent');
+      await navigateChromeFlagsPage(flagsUrl, 'after Chrome privacy consent');
       continue;
     }
 
@@ -186,7 +205,7 @@ async function waitForChromeFlagsSettingsRow(flagsUrl, timeoutMs = 30_000) {
       tapChromeUiNode(optionalPrompt, 'Dismiss optional Chrome prompt');
       pass('Dismissed optional Chrome prompt while waiting for flags');
       await sleep(800);
-      await navigateChromeFlagsPage(flagsUrl, 'in the existing Chrome process after optional prompt');
+      await navigateChromeFlagsPage(flagsUrl, 'after optional Chrome prompt');
       continue;
     }
 
@@ -203,7 +222,7 @@ async function waitForChromeFlagsSettingsRow(flagsUrl, timeoutMs = 30_000) {
   }
 
   throw new Error(
-    'Timed out waiting for Chrome command-line flag settings row after live-process navigation'
+    'Timed out waiting for Chrome command-line flag settings row after editable-omnibox navigation'
     + (lastDumpError ? ': ' + lastDumpError : '')
     + '\nLast Chrome UI nodes:\n' + (lastNodes.join('\n') || 'UI hierarchy empty/unavailable'),
   );
@@ -221,7 +240,7 @@ async function prepareChromeRemoteDebugging() {
   // Official production Chrome builds ignore /data/local/tmp/chrome-command-line
   // until this chrome://flags setting is explicitly enabled. The command-line
   // file's argv[0] must be "_" on non-rooted Android builds.
-  const flagsUrl = 'chrome://flags/#enable-command-line-on-non-rooted-devices';
+  const flagsUrl = 'chrome://flags';
   await navigateChromeFlagsPage(flagsUrl, 'initial navigation');
   const flagNode = await waitForChromeFlagsSettingsRow(flagsUrl, 30_000);
   tapChromeUiNode(flagNode, 'Open Enable command line on non-rooted devices');
