@@ -128,10 +128,31 @@ async function dismissChromeOptionalPrompts() {
   }
 }
 
-async function waitForChromeFlagsSettingsRow(timeoutMs = 30_000) {
-  // The Enhanced ad privacy modal can appear *after* FirstRunActivity has
-  // ended. Poll fresh accessibility dumps after launching chrome://flags so
-  // a late native prompt cannot remain above the flags page unnoticed.
+async function launchChromeFlagsPage(flagsUrl, reason) {
+  // A native first-run/privacy interstitial can consume the first chrome://flags
+  // intent and then return Chrome to the original /kupol tab when it is dismissed.
+  // Stop the browser after consent is stored, verify the process is gone, and
+  // launch the flags URL as a fresh activity rather than trusting the old intent.
+  adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
+  await waitFor(() => {
+    const processes = adb(['shell', 'ps', '-A']);
+    return !processes.split(/\r?\n/).some((line) => /com\.android\.chrome(?::|\s|$)/.test(line));
+  }, 'Chrome process to stop before opening command-line flags', 10_000, 250);
+
+  const launch = adb([
+    'shell', 'am', 'start', '-W',
+    '-a', 'android.intent.action.VIEW',
+    '-d', flagsUrl,
+    '-n', 'com.android.chrome/org.chromium.chrome.browser.ChromeTabbedActivity',
+  ]);
+  console.log('Chrome flags navigation (' + reason + '): ' + launch.replace(/\s+/g, ' ').slice(0, 500));
+  await sleep(800);
+}
+
+async function waitForChromeFlagsSettingsRow(flagsUrl, timeoutMs = 30_000) {
+  // The Enhanced ad privacy modal can appear after FirstRunActivity has ended.
+  // If it consumes the first chrome://flags intent, explicitly restart Chrome
+  // and navigate again after each native prompt has been dismissed.
   const deadline = Date.now() + timeoutMs;
   let lastNodes = [];
   let lastDumpError = '';
@@ -156,7 +177,8 @@ async function waitForChromeFlagsSettingsRow(timeoutMs = 30_000) {
     if (privacyAcknowledge) {
       tapChromeUiNode(privacyAcknowledge, 'Dismiss Chrome privacy notice');
       pass('Dismissed Chrome privacy notice');
-      await sleep(800);
+      await sleep(1_200);
+      await launchChromeFlagsPage(flagsUrl, 'after Chrome privacy consent');
       continue;
     }
 
@@ -170,7 +192,8 @@ async function waitForChromeFlagsSettingsRow(timeoutMs = 30_000) {
     if (optionalPrompt) {
       tapChromeUiNode(optionalPrompt, 'Dismiss optional Chrome prompt');
       pass('Dismissed optional Chrome prompt while waiting for flags');
-      await sleep(800);
+      await sleep(1_200);
+      await launchChromeFlagsPage(flagsUrl, 'after optional Chrome prompt');
       continue;
     }
 
@@ -187,7 +210,7 @@ async function waitForChromeFlagsSettingsRow(timeoutMs = 30_000) {
   }
 
   throw new Error(
-    'Timed out waiting for Chrome command-line flag settings row after dismissing native prompts'
+    'Timed out waiting for Chrome command-line flag settings row after fresh navigation'
     + (lastDumpError ? ': ' + lastDumpError : '')
     + '\nLast Chrome UI nodes:\n' + (lastNodes.join('\n') || 'UI hierarchy empty/unavailable'),
   );
@@ -205,26 +228,9 @@ async function prepareChromeRemoteDebugging() {
   // Official production Chrome builds ignore /data/local/tmp/chrome-command-line
   // until this chrome://flags setting is explicitly enabled. The command-line
   // file's argv[0] must be "_" on non-rooted Android builds.
-  // A VIEW intent delivered to an already-running ChromeTabbedActivity can
-  // be ignored for internal chrome:// URLs. Run #60 left /kupol in the foreground
-  // after am start reported that the intent was delivered to the existing task.
-  // Stop Chrome completely so the explicit component receives the flags URL
-  // during a fresh activity launch; the accessibility check below verifies it.
-  adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
-  await waitFor(() => {
-    const processes = adb(['shell', 'ps', '-A']);
-    return !processes.split(/\r?\n/).some((line) => /com\.android\.chrome(?::|\s|$)/.test(line));
-  }, 'Chrome process to stop before internal flags navigation', 10_000, 250);
-
   const flagsUrl = 'chrome://flags/#enable-command-line-on-non-rooted-devices';
-  const flagsLaunch = adb([
-    'shell', 'am', 'start', '-W',
-    '-a', 'android.intent.action.VIEW',
-    '-d', flagsUrl,
-    '-n', 'com.android.chrome/org.chromium.chrome.browser.ChromeTabbedActivity',
-  ]);
-  console.log('Chrome internal flags launch: ' + flagsLaunch.replace(/\\s+/g, ' ').slice(0, 500));
-  const flagNode = await waitForChromeFlagsSettingsRow(30_000);
+  await launchChromeFlagsPage(flagsUrl, 'initial navigation');
+  const flagNode = await waitForChromeFlagsSettingsRow(flagsUrl, 30_000);
   tapChromeUiNode(flagNode, 'Open Enable command line on non-rooted devices');
   await sleep(500);
 
@@ -253,7 +259,7 @@ async function prepareChromeRemoteDebugging() {
   // underscore-prefixed command line already installed in /data/local/tmp.
   adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
   const launch = adb(['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW',
-    '-d', `${BASE}/kupol`, '-p', 'com.android.chrome']);
+    '-d', BASE + '/kupol', '-p', 'com.android.chrome']);
   console.log('Chrome relaunch after enabling command-line support: ' + launch.replace(/\s+/g, ' ').slice(0, 500));
 }
 async function tapChromeFirstRunButton(pattern, label, timeoutMs = 12_000) {
