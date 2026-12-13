@@ -139,31 +139,34 @@ function findChromeOmniboxInput() {
 }
 
 async function navigateChromeFlagsPage(flagsUrl, reason) {
-  // VIEW intents to Chrome's already-running top activity are acknowledged by
-  // Android but leave the original /kupol tab unchanged. Navigate through the
-  // editable URL EditText, then verify the address itself before checking flags.
-  const omnibox = await waitFor(
-    () => findChromeOmniboxInput(),
-    'Chrome editable URL field',
-    15_000,
-    500,
-  );
-  tapChromeUiNode(omnibox, 'Focus editable Chrome URL field');
-  // Chrome may focus the caret without selecting the existing URL. Replace it
-  // explicitly so the internal URL is not appended to the running game URL.
-  adb(['shell', 'input', 'keycombination', '113', '29']); // CTRL+A
-  adb(['shell', 'input', 'text', flagsUrl]);
-  adb(['shell', 'input', 'keyevent', 'KEYCODE_ENTER']);
+  // A VIEW intent delivered to Chrome's existing activity can leave the
+  // current /kupol tab untouched. Stop Chrome first, then cold-start it with
+  // the internal URL so Android routes the exact destination on launch.
+  adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
+  const launch = adb([
+    'shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW',
+    '-d', flagsUrl, '-p', 'com.android.chrome',
+  ]);
+  console.log('Chrome cold-start navigation to ' + flagsUrl + ': ' + launch.replace(/\\s+/g, ' ').slice(0, 500));
 
   await waitFor(() => {
+    const activity = adb(['shell', 'dumpsys', 'activity', 'activities']);
+    return /org\\.chromium\\.chrome\\.browser\\.ChromeTabbedActivity/.test(activity)
+      && !/FirstRunActivity/.test(activity)
+      ? activity
+      : null;
+  }, 'Chrome tabbed activity after cold-start navigation to ' + flagsUrl, 20_000, 500);
+
+  const omnibox = await waitFor(() => {
     const node = findChromeOmniboxInput();
-    const value = node?.match(/\btext="([^"]*)"/)?.[1] || '';
-    return /chrome:\/\/flags/i.test(value) ? node : null;
-  }, 'Chrome omnibox to contain chrome://flags', 10_000, 300);
-  pass('Chrome omnibox navigated to chrome://flags (' + reason + ')');
+    const value = node?.match(/\\btext="([^"]*)"/)?.[1] || '';
+    return node && value.toLowerCase().includes(flagsUrl.toLowerCase()) ? node : null;
+  }, 'Chrome omnibox to contain ' + flagsUrl, 15_000, 300);
+
+  const actualUrl = omnibox.match(/\\btext="([^"]*)"/)?.[1] || flagsUrl;
+  pass('Chrome cold-start navigated to ' + actualUrl + ' (' + reason + ')');
   await sleep(800);
 }
-
 async function waitForChromeFlagsSettingsRow(flagsUrl, timeoutMs = 30_000) {
   // The Enhanced ad privacy modal can appear after FirstRunActivity has ended.
   // Dismiss it in the live Chrome process, then type the internal URL into the
