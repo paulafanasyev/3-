@@ -65,7 +65,7 @@ const formatDamage = (d) => {
   return `Разрушения по реальным зонам поражения: ${parts.join(', ')}.`;
 };
 
-export function createNuclearRange({ root, viewer, layers, onOpen = () => {} }) {
+export function createNuclearRange({ root, viewer, layers, onOpen = () => {}, onCameraIntent = () => {} }) {
   const style = document.createElement('style');
   style.textContent = `
     .k-nrange-trigger{position:absolute;right:62px;top:80px;z-index:25;pointer-events:auto;padding:9px 13px;border:1px solid rgba(255,190,75,.5);border-radius:10px;background:rgba(22,19,16,.9);color:#ffd58a;font:700 12px "Noto Sans",sans-serif;cursor:pointer;box-shadow:0 5px 18px rgba(0,0,0,.28)}
@@ -154,8 +154,8 @@ export function createNuclearRange({ root, viewer, layers, onOpen = () => {} }) 
   let matches = [];
   let lastTestResult = null;
 
-  // Test-only probe: enabled only in the dedicated CI build. It exposes the
-  // actual Cesium target and camera state; production builds do not publish it.
+  // Test-only probe: enabled only in the dedicated CI build. It exposes actual
+  // Cesium camera orientation and generated damage entities, not UI text.
   if (import.meta.env.VITE_KUPOL_QA === '1' && typeof window !== 'undefined') {
     window.__KUPOL_QA__ = Object.freeze({
       snapshot() {
@@ -223,7 +223,10 @@ export function createNuclearRange({ root, viewer, layers, onOpen = () => {} }) 
     bombInfo.textContent = `${bomb.country} · ${bomb.year} · ${formatYield(bomb.yieldKt)} · ${bomb.kind}`;
     soundSelect.value = defaultNuclearSound(bomb.id);
     profileSelect.value = PROFILE_FOR_BOMB[bomb.id] ?? 'rds37';
-    if (target) frameBlast(target.lon, target.lat);
+    if (target) {
+      onCameraIntent();
+      frameBlast(target.lon, target.lat);
+    }
   };
   bombSelect.addEventListener('change', updateBombInfo);
   updateBombInfo();
@@ -307,6 +310,7 @@ export function createNuclearRange({ root, viewer, layers, onOpen = () => {} }) 
     target = { lon: city[2], lat: city[1] };
     targetName = city[0];
     status.textContent = `Выбран город: ${city[0]} · ${city[1].toFixed(3)}°, ${city[2].toFixed(3)}°`;
+    onCameraIntent();
     flyToCity(city);
     releaseKeys();
   });
@@ -352,6 +356,7 @@ export function createNuclearRange({ root, viewer, layers, onOpen = () => {} }) 
     // выглядел бы как сломанная наводка, а не как отказ по кнопке запуска.
     target = point;
     targetName = 'Пользовательская точка';
+    onCameraIntent();
     selecting = false;
     pickButton.textContent = 'Указать другую точку';
     status.textContent = `Точка испытания: ${point.lat.toFixed(3)}°, ${point.lon.toFixed(3)}°`;
@@ -399,6 +404,8 @@ export function createNuclearRange({ root, viewer, layers, onOpen = () => {} }) 
         cityName: targetName,
         damage: damageToggle.checked,
       });
+      // Keep the structured result for the opt-in CI probe; UI text is not used
+      // as evidence that Cesium actually created the visual effects.
       lastTestResult = result;
       // Слои сами отказали по маске (например, цель успела смениться под курсором) —
       // пищалка и позор должны быть и здесь, иначе остались бы только слова без

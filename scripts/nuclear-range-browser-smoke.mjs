@@ -178,22 +178,19 @@ try {
         && probe?.camera?.height > 0 && probe.camera.height < 1_000_000;
     }, { timeout: 20000 });
   } catch (error) {
-    const diagnostic = await page.evaluate(() => {
-      let probe = null;
-      let probeError = null;
-      try { probe = window.__KUPOL_QA__?.snapshot?.() ?? null; }
-      catch (cause) { probeError = String(cause?.stack || cause); }
-      const canvas = document.querySelector('#kupol-globe canvas, .cesium-widget canvas');
-      const rect = canvas?.getBoundingClientRect();
-      return {
-        probe,
-        probeError,
-        status: document.querySelector('[data-status]')?.textContent ?? null,
-        selectedCity: document.querySelector('#k-nrange-city-results')?.selectedOptions?.[0]?.textContent ?? null,
-        canvas: rect ? { width: rect.width, height: rect.height } : null,
-      };
-    });
-    throw new Error(`Camera did not reach Hanoi target within 20 seconds: ${JSON.stringify(diagnostic)}; pageErrors=${JSON.stringify(pageErrors)}; consoleErrors=${JSON.stringify(consoleErrors.slice(-12))}; failedRequests=${JSON.stringify(failedRequests.slice(-12))}; cause=${error.message}`);
+    const diagnostic = await page.evaluate(() => ({
+      probe: window.__KUPOL_QA__?.snapshot() ?? null,
+      camera: window.viewer?.camera ? {
+        position: window.viewer.camera.positionWC?.toString?.() ?? null,
+        direction: window.viewer.camera.directionWC?.toString?.() ?? null,
+        heading: window.viewer.camera.heading,
+        pitch: window.viewer.camera.pitch,
+      } : null,
+      status: document.querySelector('[data-status]')?.textContent ?? null,
+    }));
+    mkdirSync('artifacts', { recursive: true });
+    await page.screenshot({ path: 'artifacts/nuclear-range-smoke.png', fullPage: true });
+    throw new Error(`Cesium camera did not reach the Hanoi QA gate: ${error.message}; diagnostic=${JSON.stringify(diagnostic)}`);
   }
   const cameraProbe = await page.evaluate(() => window.__KUPOL_QA__.snapshot());
   assert(cameraProbe.camera.aimDot > 0.97, `Cesium camera actually aims at Hanoi (dot=${cameraProbe.camera.aimDot.toFixed(4)})`);
