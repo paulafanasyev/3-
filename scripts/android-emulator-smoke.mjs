@@ -149,6 +149,9 @@ async function navigateChromeFlagsPage(flagsUrl, reason) {
     500,
   );
   tapChromeUiNode(omnibox, 'Focus editable Chrome URL field');
+  // Chrome may focus the caret without selecting the existing URL. Replace it
+  // explicitly so the internal URL is not appended to the running game URL.
+  adb(['shell', 'input', 'keycombination', '113', '29']); // CTRL+A
   adb(['shell', 'input', 'text', flagsUrl]);
   adb(['shell', 'input', 'keyevent', 'KEYCODE_ENTER']);
 
