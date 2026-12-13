@@ -147,11 +147,11 @@ async function navigateChromeFlagsPage(flagsUrl, reason) {
     'shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW',
     '-d', flagsUrl, '-p', 'com.android.chrome',
   ]);
-  console.log('Chrome cold-start navigation to ' + flagsUrl + ': ' + launch.replace(/\\s+/g, ' ').slice(0, 500));
+  console.log('Chrome cold-start navigation to ' + flagsUrl + ': ' + launch.replace(/\s+/g, ' ').slice(0, 500));
 
   await waitFor(() => {
     const activity = adb(['shell', 'dumpsys', 'activity', 'activities']);
-    return /org\\.chromium\\.chrome\\.browser\\.ChromeTabbedActivity/.test(activity)
+    return /org\.chromium\.chrome\.browser\.ChromeTabbedActivity/.test(activity)
       && !/FirstRunActivity/.test(activity)
       ? activity
       : null;
@@ -159,11 +159,11 @@ async function navigateChromeFlagsPage(flagsUrl, reason) {
 
   const omnibox = await waitFor(() => {
     const node = findChromeOmniboxInput();
-    const value = node?.match(/\\btext="([^"]*)"/)?.[1] || '';
+    const value = node?.match(/\btext="([^"]*)"/)?.[1] || '';
     return node && value.toLowerCase().includes(flagsUrl.toLowerCase()) ? node : null;
   }, 'Chrome omnibox to contain ' + flagsUrl, 15_000, 300);
 
-  const actualUrl = omnibox.match(/\\btext="([^"]*)"/)?.[1] || flagsUrl;
+  const actualUrl = omnibox.match(/\btext="([^"]*)"/)?.[1] || flagsUrl;
   pass('Chrome cold-start navigated to ' + actualUrl + ' (' + reason + ')');
   await sleep(800);
 }
