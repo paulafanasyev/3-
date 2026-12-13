@@ -108,12 +108,11 @@ const replacements = {
   ],
 };
 
-// Одно слово ЗАГЛАВНЫМИ (MISSION, ORBIT, NEXT…) переводим только целиком: внутри
-// идентификатора вроде ROCKET_MISSION_ID или REPLAY_ORBIT_DURATION_SEC его не трогаем,
-// иначе ломаются импорты. Страховка: repairIdentifiers возвращает латиницу, если что-то проскочило.
-const applyPair = (text, from, to) => (/^[A-Z]+$/.test(from)
-  ? text.replace(new RegExp(`(?<![A-Za-z0-9_$])${from}(?![A-Za-z0-9_$])`, 'g'), () => to)
-  : text.split(from).join(to));
+// Whole uppercase tokens are translated only as complete words; never inside
+// identifiers such as ROCKET_MISSION_ID or REPLAY_ORBIT_DURATION_SEC.
+const applyPair = (source, from, to) => (/^[A-Z]+$/.test(from)
+  ? source.replace(new RegExp('(?<![A-Za-z0-9_$])' + from + '(?![A-Za-z0-9_$])', 'g'), () => to)
+  : source.split(from).join(to));
 
 let changed = 0;
 for (const [file, pairs] of Object.entries(replacements)) {
