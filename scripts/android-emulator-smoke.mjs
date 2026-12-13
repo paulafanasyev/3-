@@ -5,6 +5,10 @@ import puppeteer from 'puppeteer';
 import sharp from 'sharp';
 
 const BASE = process.env.KUPOL_BASE_URL || 'http://10.0.2.2:4173';
+// This script runs on the GitHub host, while BASE is the Android emulator's
+// host-gateway address. Use localhost for host-side health probes and BASE only
+// for Chrome navigation from inside the emulator.
+const HOST_BASE = process.env.KUPOL_HEALTH_URL || 'http://127.0.0.1:4173';
 mkdirSync('artifacts', { recursive: true });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const pageErrors = [];
@@ -44,17 +48,7 @@ async function waitFor(fn, label, timeoutMs = 60_000, intervalMs = 300) {
 }
 
 function dismissPixelLauncherAnr() {
-  // Chrome's first cold launch can temporarily own the foreground while
-  // Android has not yet exposed an accessibility hierarchy. This recovery is
-  // optional: onboarding below has its own bounded UI-dump retries. Do not let
-  // a missing hierarchy abort the Chrome first-run flow before it can run.
-  let nodes;
-  try {
-    nodes = chromeUiNodes();
-  } catch (error) {
-    console.log('Pixel Launcher ANR check deferred: Android UI hierarchy is not ready (' + error.message.split('\\n')[0] + ')');
-    return false;
-  }
+  const nodes = chromeUiNodes();
   const dialog = nodes.find((entry) => /Pixel Launcher isn't responding/i.test(entry));
   if (!dialog) return false;
 
@@ -73,30 +67,111 @@ function dismissPixelLauncherAnr() {
   return true;
 }
 
+let lastChromeUiDumpError = null;
+
 function chromeUiNodes() {
   const dumpPath = '/sdcard/kupol-chrome-ui.xml';
-  // Some Android 15 Play Store emulator images write a valid hierarchy but
-  // return a non-zero shell status from uiautomator. Remove stale output first,
-  // then accept that status only when this invocation produced valid XML.
-  adb(['shell', 'rm', '-f', dumpPath]);
-  let dumpError = null;
-  try {
-    adb(['shell', 'uiautomator', 'dump', dumpPath]);
-  } catch (error) {
-    dumpError = error;
+  let lastError = null;
+
+  // ADB can briefly report the emulator as online before uiautomator is ready.
+  // Never let a missing dump file abort the entire smoke test on the first read.
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      adb(['shell', 'rm', '-f', dumpPath]);
+      const dumpOutput = adb(['shell', 'uiautomator', 'dump', dumpPath]);
+      const xml = adb(['shell', 'cat', dumpPath]);
+      const nodes = [...xml.matchAll(/<node\b[^>]*>/g)].map((match) => match[0]);
+      if (nodes.length > 0) {
+        lastChromeUiDumpError = null;
+        return nodes;
+      }
+      lastError = `uiautomator dump produced no UI nodes (attempt ${attempt}/3): ${dumpOutput || 'empty dump output'}`;
+    } catch (error) {
+      lastError = `uiautomator UI dump attempt ${attempt}/3 failed: ${error.message}`;
+    }
   }
-  const xml = adb(['shell', 'cat', dumpPath]);
-  if (!xml.includes('<hierarchy') || !xml.includes('</hierarchy>')) {
-    throw new Error(
-      'uiautomator did not produce a valid fresh hierarchy'
-      + (dumpError ? ': ' + dumpError.message : '')
-      + '\\n' + xml.slice(0, 2_000),
-    );
-  }
-  if (dumpError) {
-    console.warn('uiautomator returned non-zero after writing valid fresh XML; continuing with verified hierarchy');
-  }
-  return [...xml.matchAll(/<node\b[^>]*>/g)].map((match) => match[0]);
+
+  lastChromeUiDumpError = lastError || 'uiautomator UI dump unavailable';
+  console.warn('Android UI hierarchy unavailable: ' + lastChromeUiDumpError);
+  return [];
+}
+function collectChromeProfileDiagnostics({
+  phase,
+  chromeDataDir,
+  chromeDebugDataDir,
+  chromePackageDump,
+  deviceChromeCommandLine,
+}) {
+  const safe = (label, args) => {
+    try {
+      return `${label}:\n${adb(args)}`;
+    } catch (error) {
+      return `${label}:\n<unavailable> ${error.message}`;
+    }
+  };
+  const processTable = safe('Chrome process table', ['shell', 'ps', '-A']);
+  const processLines = processTable.split('\n').filter((line) => /com\.android\.chrome|org\.chromium/i.test(line));
+  const pids = processLines
+    .map((line) => line.trim().split(/\s+/)[1])
+    .filter((pid) => /^\d+$/.test(pid || ''));
+  const processCommandLines = pids.map((pid) => safe(
+    `Chrome PID ${pid} command line`,
+    ['shell', 'cat', `/proc/${pid}/cmdline`],
+  )).join('\n');
+  const paths = [
+    ['Chrome package data directory', chromeDataDir],
+    ['Custom debugging profile', chromeDebugDataDir],
+    ['Custom profile Default directory', `${chromeDebugDataDir}/Default`],
+    ['Custom profile Preferences', `${chromeDebugDataDir}/Default/Preferences`],
+    ['Default app_chrome directory', `${chromeDataDir}/app_chrome`],
+    ['Default app_chrome profile', `${chromeDataDir}/app_chrome/Default`],
+    ['Default app_chrome Preferences', `${chromeDataDir}/app_chrome/Default/Preferences`],
+  ];
+  const pathListings = paths.map(([label, path]) => safe(
+    `${label} (${path})`,
+    ['shell', 'ls', '-la', path],
+  )).join('\n');
+  const logcat = safe('Filtered Chrome logcat', ['logcat', '-d', '-t', '1200'])
+    .split('\n')
+    .filter((line) => /chrom(e|ium)|fatal|crash|profile|prefs|sqlite|sandbox/i.test(line))
+    .slice(-120)
+    .join('\n');
+  const unixSockets = safe('Chrome-related UNIX sockets', ['shell', 'cat', '/proc/net/unix'])
+    .split('\n')
+    .filter((line) => /chrome|webview|devtools/i.test(line))
+    .join('\n');
+  const activity = safe('Android activities', ['shell', 'dumpsys', 'activity', 'activities'])
+    .split('\n')
+    .filter((line) => /mResumedActivity|topResumedActivity|com\.android\.chrome|FirstRunActivity/i.test(line))
+    .slice(-40)
+    .join('\n');
+  const ui = chromeUiNodes().join('\n');
+  const commandLine = safe('Injected Chrome command-line', ['shell', 'cat', deviceChromeCommandLine]);
+  const selinux = safe('SELinux mode', ['shell', 'getenforce']);
+  const packageMetadata = chromePackageDump
+    .split('\n')
+    .filter((line) => /dataDir|userId|appId|flags=|pkgFlags/i.test(line))
+    .join('\n');
+
+  return [
+    `Chrome profile diagnostics (${phase})`,
+    `Derived dataDir: ${chromeDataDir}`,
+    `Isolated user-data-dir: ${chromeDebugDataDir}`,
+    'Chrome package metadata:',
+    packageMetadata || '<no matching package metadata>',
+    pathListings,
+    processTable,
+    'Chrome process command lines:',
+    processCommandLines || '<no Chrome process found>',
+    unixSockets,
+    activity,
+    'Chrome UI hierarchy:',
+    ui || '<no UI nodes>',
+    commandLine,
+    selinux,
+    'Chrome-related logcat (last 120 matching lines):',
+    logcat || '<no matching logcat entries>',
+  ].join('\n\n');
 }
 
 function findChromeUiNode(pattern) {
@@ -109,196 +184,6 @@ function findChromeUiNode(pattern) {
   }) || null;
 }
 
-function tapChromeUiNode(node, label) {
-  const bounds = node?.match(/\bbounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
-  if (!bounds) throw new Error('Chrome UI node has no parsable bounds (' + label + '): ' + (node || 'not found'));
-  const x = Math.round((Number(bounds[1]) + Number(bounds[3])) / 2);
-  const y = Math.round((Number(bounds[2]) + Number(bounds[4])) / 2);
-  console.log('Chrome UI tap "' + label + '" at ' + x + ',' + y + ': ' + node);
-  adb(['shell', 'input', 'tap', String(x), String(y)]);
-}
-
-async function dismissChromeOptionalPrompts() {
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const noThanks = findChromeUiNode(/no thanks|not now|maybe later/i);
-    if (!noThanks) break;
-    tapChromeUiNode(noThanks, 'Dismiss optional Chrome prompt');
-    pass('Dismissed optional Chrome prompt with No thanks');
-    await sleep(800);
-  }
-}
-
-function findChromeOmniboxInput() {
-  // Match the actual editable URL field, not its non-editable parent
-  // location_bar container (the parent may include the security icon).
-  return chromeUiNodes().find((entry) => (
-    /resource-id="com\.android\.chrome:id\/url_bar"/.test(entry)
-    && /class="android\.widget\.EditText"/.test(entry)
-    && !/visible-to-user="false"/.test(entry)
-  )) || null;
-}
-
-async function navigateChromeFlagsPage(flagsUrl, reason) {
-  // A VIEW intent delivered to Chrome's existing activity can leave the
-  // current /kupol tab untouched. Stop Chrome first, then cold-start it with
-  // the internal URL so Android routes the exact destination on launch.
-  adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
-  const launch = adb([
-    'shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW',
-    '-d', flagsUrl, '-p', 'com.android.chrome',
-  ]);
-  console.log('Chrome cold-start navigation to ' + flagsUrl + ': ' + launch.replace(/\s+/g, ' ').slice(0, 500));
-
-  await waitFor(() => {
-    const activity = adb(['shell', 'dumpsys', 'activity', 'activities']);
-    return /org\.chromium\.chrome\.browser\.ChromeTabbedActivity/.test(activity)
-      && !/FirstRunActivity/.test(activity)
-      ? activity
-      : null;
-  }, 'Chrome tabbed activity after cold-start navigation to ' + flagsUrl, 20_000, 500);
-
-  const omnibox = await waitFor(() => {
-    const node = findChromeOmniboxInput();
-    const value = node?.match(/\btext="([^"]*)"/)?.[1] || '';
-    return node && value.toLowerCase().includes(flagsUrl.toLowerCase()) ? node : null;
-  }, 'Chrome omnibox to contain ' + flagsUrl, 15_000, 300);
-
-  const actualUrl = omnibox.match(/\btext="([^"]*)"/)?.[1] || flagsUrl;
-  pass('Chrome cold-start navigated to ' + actualUrl + ' (' + reason + ')');
-  await sleep(800);
-}
-async function waitForChromeFlagsSettingsRow(flagsUrl, timeoutMs = 30_000) {
-  // The Enhanced ad privacy modal can appear after FirstRunActivity has ended.
-  // Dismiss it in the live Chrome process, then type the internal URL into the
-  // actual editable URL field; a VIEW intent alone does not navigate this task.
-  const deadline = Date.now() + timeoutMs;
-  let lastNodes = [];
-  let lastDumpError = '';
-
-  while (Date.now() < deadline) {
-    try {
-      lastNodes = chromeUiNodes();
-      lastDumpError = '';
-    } catch (error) {
-      lastDumpError = error.message;
-      await sleep(750);
-      continue;
-    }
-
-    const privacyAcknowledge = lastNodes.find((entry) => {
-      const text = entry.match(/\btext="([^"]*)"/)?.[1] || '';
-      const description = entry.match(/\bcontent-desc="([^"]*)"/)?.[1] || '';
-      const resourceId = entry.match(/\bresource-id="([^"]*)"/)?.[1] || '';
-      return !/\bvisible-to-user="false"/.test(entry)
-        && /got it|ack_button/i.test(text + ' ' + description + ' ' + resourceId);
-    });
-    if (privacyAcknowledge) {
-      tapChromeUiNode(privacyAcknowledge, 'Dismiss Chrome privacy notice');
-      pass('Dismissed Chrome privacy notice');
-      await sleep(800);
-      await navigateChromeFlagsPage(flagsUrl, 'after Chrome privacy consent');
-      continue;
-    }
-
-    const optionalPrompt = lastNodes.find((entry) => {
-      const text = entry.match(/\btext="([^"]*)"/)?.[1] || '';
-      const description = entry.match(/\bcontent-desc="([^"]*)"/)?.[1] || '';
-      const resourceId = entry.match(/\bresource-id="([^"]*)"/)?.[1] || '';
-      return !/\bvisible-to-user="false"/.test(entry)
-        && /no thanks|not now|maybe later|negative_button/i.test(text + ' ' + description + ' ' + resourceId);
-    });
-    if (optionalPrompt) {
-      tapChromeUiNode(optionalPrompt, 'Dismiss optional Chrome prompt');
-      pass('Dismissed optional Chrome prompt while waiting for flags');
-      await sleep(800);
-      await navigateChromeFlagsPage(flagsUrl, 'after optional Chrome prompt');
-      continue;
-    }
-
-    const flagNode = lastNodes.find((entry) => {
-      const text = entry.match(/\btext="([^"]*)"/)?.[1] || '';
-      const description = entry.match(/\bcontent-desc="([^"]*)"/)?.[1] || '';
-      const resourceId = entry.match(/\bresource-id="([^"]*)"/)?.[1] || '';
-      return !/\bvisible-to-user="false"/.test(entry)
-        && /enable command line on non-rooted devices/i.test(text + ' ' + description + ' ' + resourceId);
-    });
-    if (flagNode) return flagNode;
-
-    await sleep(750);
-  }
-
-  throw new Error(
-    'Timed out waiting for Chrome command-line flag settings row after editable-omnibox navigation'
-    + (lastDumpError ? ': ' + lastDumpError : '')
-    + '\nLast Chrome UI nodes:\n' + (lastNodes.join('\n') || 'UI hierarchy empty/unavailable'),
-  );
-}
-
-async function prepareChromeRemoteDebugging() {
-  await dismissChromeOptionalPrompts();
-
-  const adbEnabled = adb(['shell', 'settings', 'get', 'global', 'adb_enabled']).trim();
-  if (adbEnabled !== '1') {
-    throw new Error('Android ADB debugging must be enabled before discovering Chrome DevTools; adb_enabled=' + adbEnabled);
-  }
-  pass('Android ADB debugging is enabled for Chrome DevTools socket discovery');
-
-  // Prefer behavioral proof over requiring a particular Chrome settings UI.
-  // The startup command line can already expose the standard DevTools socket on
-  // Play Store images; when it does, the later /json/version request proves the
-  // endpoint itself before Puppeteer attaches. Keep the flags UI as a fallback
-  // only when the real socket is not available.
-  let startupSocket = null;
-  try {
-    startupSocket = await waitFor(() => {
-      const sockets = adb(['shell', 'sh', '-c', "cat /proc/net/unix | grep -i devtools_remote || true"]);
-      return sockets.includes('devtools_remote') ? sockets : null;
-    }, 'Chrome DevTools socket from the startup command line', 15_000, 500);
-  } catch {
-    // No socket yet: continue through the supported Chrome flags UI below.
-  }
-  if (startupSocket) {
-    pass('Chrome DevTools socket is already active from the startup command line');
-    return;
-  }
-
-  // Official production Chrome builds may ignore /data/local/tmp/chrome-command-line
-  // until this setting is explicitly enabled. On non-rooted Play Store builds,
-  // retain the UI route when the behavioral socket check above did not succeed.
-  const flagsUrl = 'chrome://flags';
-  await navigateChromeFlagsPage(flagsUrl, 'initial navigation');
-  const flagNode = await waitForChromeFlagsSettingsRow(flagsUrl, 30_000);
-  tapChromeUiNode(flagNode, 'Open Enable command line on non-rooted devices');
-  await sleep(500);
-
-  let nodes = chromeUiNodes();
-  let enabledNode = nodes.find((entry) => /\btext="Enabled"\b/i.test(entry));
-  if (!enabledNode) {
-    const label = findChromeUiNode(/enable command line on non-rooted devices/i);
-    const bounds = label?.match(/\bbounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
-    const centerY = bounds ? (Number(bounds[2]) + Number(bounds[4])) / 2 : 0;
-    const defaults = nodes.filter((entry) => /\btext="Default"\b/i.test(entry));
-    const nearest = defaults.sort((a, b) => {
-      const ay = a.match(/\bbounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
-      const by = b.match(/\bbounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
-      return Math.abs((ay ? (Number(ay[2]) + Number(ay[4])) / 2 : 1e9) - centerY)
-        - Math.abs((by ? (Number(by[2]) + Number(by[4])) / 2 : 1e9) - centerY);
-    })[0];
-    if (!nearest) throw new Error('Chrome command-line flag dropdown was not exposed in the accessibility tree');
-    tapChromeUiNode(nearest, 'Open command-line flag dropdown');
-    enabledNode = await waitFor(() => chromeUiNodes().find((entry) => /\btext="Enabled"\b/i.test(entry)),
-      'Enabled option for Chrome command-line flag', 10_000, 500);
-  }
-  tapChromeUiNode(enabledNode, 'Enable command line on non-rooted devices');
-  pass('Chrome command-line support enabled in chrome://flags');
-
-  // Restart after the flag has been persisted, then relaunch the game with the
-  // underscore-prefixed command line already installed in /data/local/tmp.
-  adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
-  const launch = adb(['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW',
-    '-d', BASE + '/kupol', '-p', 'com.android.chrome']);
-  console.log('Chrome relaunch after enabling command-line support: ' + launch.replace(/\s+/g, ' ').slice(0, 500));
-}
 async function tapChromeFirstRunButton(pattern, label, timeoutMs = 12_000) {
   let lastUi = '';
   let attempts = 0;
@@ -330,6 +215,7 @@ async function tapChromeFirstRunButton(pattern, label, timeoutMs = 12_000) {
     }, label, timeoutMs, 500);
   } catch (error) {
     console.log('Chrome first-run diagnostic for "' + label + '": attempts=' + attempts + '; wait=' + error.message);
+    if (lastChromeUiDumpError) console.log('Chrome first-run UI dump diagnostic: ' + lastChromeUiDumpError);
     console.log('Chrome first-run UI nodes at timeout:\n' + (lastUi || 'UI hierarchy empty/unavailable'));
     return false;
   }
@@ -383,45 +269,116 @@ try {
   pass(`Android emulator booted (API ${sdk})`);
 
   const chromePackage = adb(['shell', 'pm', 'path', 'com.android.chrome'], { encoding: 'utf8' });
-  assert.match(chromePackage, /package:/, 'Google Chrome must be installed in the Google Play emulator image');
+  assert.match(chromePackage, /package:/, 'Google Chrome must be installed in the Google APIs userdebug emulator image');
   pass('Google Chrome package is installed');
 
   adb(['shell', 'wm', 'size', '1080x2400']);
   adb(['shell', 'wm', 'density', '480']);
   adb(['shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0']);
-  adb(['shell', 'settings', 'put', 'system', 'user_rotation', '0']);
-  // Chrome exposes the localabstract DevTools socket only after its process is
-  // started. Enable the emulator's developer settings, launch the target tab,
-  // wait for that socket, and only then create the host-side ADB forward.
+  adb(['shell', 'wm', 'user-rotation', 'lock', '0']);
+  // Chrome for Android reads its command-line switches from
+  // /data/local/tmp/chrome-command-line (Chromium Telemetry convention). The first token is the argv[0]
+  // placeholder used by Chromium's Android command-line parser.
+  const buildType = adb(['shell', 'getprop', 'ro.build.type']);
+  const debuggable = adb(['shell', 'getprop', 'ro.debuggable']);
+  assert.equal(debuggable, '1', `Chrome CDP requires a userdebug emulator image (buildType=${buildType}, ro.debuggable=${debuggable})`);
+  pass(`Android emulator image is debuggable (${buildType}, ro.debuggable=${debuggable})`);
+  // Switch ADB to root before touching Chrome's private app-data directory.
+  // adbd restarts during this command; adb may report a transient "closed" or
+  // "device offline" while the daemon switches identities. Treat only those
+  // transport errors as transient, then prove shell access is actually uid=0.
+  try {
+    const rootOutput = adb(['root']);
+    console.log('ADB root request: ' + (rootOutput || 'accepted'));
+  } catch (error) {
+    if (!/unable to connect for root|device offline|connection.*closed|daemon.*restarting/i.test(error.message)) {
+      throw error;
+    }
+    console.warn('ADB root requested; waiting for adbd to restart: ' + error.message);
+  }
+  const rootIdentity = await waitFor(() => {
+    if (adb(['get-state']) !== 'device') return null;
+    const identity = adb(['shell', 'id']);
+    return /uid=0\(root\)/.test(identity) ? identity : null;
+  }, 'ADB root shell after adbd restart', 60_000, 500);
+  pass('ADB root shell is ready: ' + rootIdentity);
+  const chromePackageDump = adb(['shell', 'dumpsys', 'package', 'com.android.chrome']);
+  const chromeDataDir = chromePackageDump.match(/dataDir\s*=\s*([^\s]+)/)?.[1]
+    || '/data/user/0/com.android.chrome';
+  const chromeUidDump = adb(['shell', 'cmd', 'package', 'list', 'packages', '-U', 'com.android.chrome']);
+  const chromeUid = chromeUidDump.match(/\buid:(\d+)\b/)?.[1]
+    || chromePackageDump.match(/\b(?:userId|appId)\s*=\s*(\d+)\b/)?.[1];
+  assert.ok(chromeUid,
+    'Package Manager must report Chrome app UID; package UID output: ' + chromeUidDump.trim()
+    + '; package metadata: ' + chromePackageDump.split('\n').filter(line => /dataDir|userId|appId/i.test(line)).join(' | '));
+  const chromeDebugDataDir = `${chromeDataDir}/kupol-debug-profile`;
+  adb(['shell', 'mkdir', '-p', chromeDebugDataDir]);
+  adb(['shell', 'chown', `${chromeUid}:${chromeUid}`, chromeDebugDataDir]);
+  adb(['shell', 'chmod', '0700', chromeDebugDataDir]);
+  const debugDirListing = adb(['shell', 'ls', '-ldn', chromeDebugDataDir]);
+  const debugDirFields = debugDirListing.trim().split(/\s+/);
+  assert.ok(debugDirFields.length >= 4 && debugDirFields[0].startsWith('d')
+    && debugDirFields[2] === chromeUid && debugDirFields[3] === chromeUid,
+    'Isolated Chrome debugging profile must be owned by the Chrome app UID: ' + debugDirListing);
+  pass(`Created isolated Chrome debugging profile at ${chromeDebugDataDir} (uid=${chromeUid})`);
   adb(['shell', 'settings', 'put', 'global', 'development_settings_enabled', '1']);
   adb(['shell', 'settings', 'put', 'global', 'adb_enabled', '1']);
-  // Chromium's ChromeDriver implementation sets the app debug flag before
-  // writing /data/local/tmp/chrome-command-line. Without that flag, Chrome
-  // reads a protected /data/local path and the shell cannot write it.
+  const selinuxMode = adb(['shell', 'getenforce']).trim();
+  if (selinuxMode === 'Enforcing') {
+    // Chromium Telemetry temporarily disables SELinux so Chrome can read the
+    // protected /data/local/chrome-command-line file on Android N+.
+    adb(['shell', 'setenforce', '0']);
+    pass('SELinux temporarily permissive for Chrome command-line startup');
+  }
+  // Chrome 136+ ignores remote-debugging switches for its default profile.
+  // Use a separate app-owned data directory so CDP is enabled without exposing
+  // the emulator's normal Chrome profile.
+  const chromeCommandLine = `chrome --remote-debugging-port=9222 --user-data-dir=${chromeDebugDataDir} --disable-fre --no-default-browser-check --no-first-run`;
+  const localChromeCommandLine = 'artifacts/chrome-command-line';
+  const deviceChromeCommandLine = '/data/local/tmp/chrome-command-line';
+  writeFileSync(localChromeCommandLine, chromeCommandLine, 'utf8');
+  adb(['push', localChromeCommandLine, deviceChromeCommandLine]);
+  adb(['shell', 'chmod', '0644', deviceChromeCommandLine]);
+  const storedCommandLine = adb(['shell', 'cat', deviceChromeCommandLine]).trim();
+  assert.equal(storedCommandLine, chromeCommandLine, 'Chrome command-line flags are written to the supported path');
   adb(['shell', 'am', 'set-debug-app', '--persistent', 'com.android.chrome']);
-  adb(['shell', 'echo "_ --remote-debugging-port=9222" > /data/local/tmp/chrome-command-line']);
-  const chromeCommandLine = adb(['shell', 'cat', '/data/local/tmp/chrome-command-line']);
-  assert.match(chromeCommandLine, /--remote-debugging-port=9222/, 'Chrome remote debugging flag must be installed before launch');
-  pass('Chrome remote debugging command line configured before app launch');
   adb(['shell', 'am', 'force-stop', 'com.android.chrome']);
   const launch = adb(['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', `${BASE}/kupol`, '-p', 'com.android.chrome']);
   console.log(`Chrome launch result: ${launch.replace(/\s+/g, ' ').slice(0, 500)}`);
 
-  // Pixel Launcher can ANR on a cold Google Play AVD while Chrome starts.
+  // Pixel Launcher can ANR on a cold Google APIs AVD while Chrome starts.
   // The launcher is not needed for browser QA; dismiss its system ANR dialog
   // and stop the launcher process so it cannot block Chrome's first-run UI.
   dismissPixelLauncherAnr();
 
-  // Complete the browser's one-time native welcome/sign-in flow. On a fresh
-  // Google Play emulator image it blocks the deep-link URL and DevTools socket.
+  // Complete any remaining native welcome/sign-in UI before gameplay.
   // Continue without adding a Google account.
-  // Chrome Play Store images may land directly on the welcome page where
+  // Fresh Chrome images may land directly on the welcome page where
   // "Use without an account" is the primary dismissal action (there is no
   // "Accept & continue" button on that screen). Handle both variants and any
   // subsequent sync prompt before waiting for the DevTools socket.
   let chromeFirstRunComplete = false;
   for (let attempt = 0; attempt < 12; attempt += 1) {
     const activity = adb(['shell', 'dumpsys', 'activity', 'activities']);
+    const visibleNodes = chromeUiNodes();
+    const notificationPrompt = visibleNodes.some((entry) => /Chrome notifications make things easier/i.test(entry));
+    if (notificationPrompt) {
+      // Newer Chrome versions can show this modal after FirstRunActivity has
+      // already finished. Dismiss only the positively identified notification
+      // prompt; otherwise the modal can sit above the tab and block CDP startup.
+      const dismissed = await tapChromeFirstRunButton(
+        /no thanks|negative_button/i,
+        'Dismiss Chrome notifications prompt',
+        3_000,
+      );
+      if (!dismissed) {
+        throw new Error('Chrome notification prompt is visible but its No thanks action could not be tapped. UI nodes:\\n'
+          + visibleNodes.join('\\n'));
+      }
+      await sleep(750);
+      continue;
+    }
+
     if (!/FirstRunActivity/.test(activity)) {
       chromeFirstRunComplete = true;
       break;
@@ -459,45 +416,136 @@ try {
   if (!chromeFirstRunComplete) {
     throw new Error(
       'Chrome first-run onboarding did not finish after 12 retries. UI nodes:\\n'
-      + chromeUiNodes().join('\\n'),
+      + chromeUiNodes().join('\\n')
+      + '\\nLast UI dump error: ' + (lastChromeUiDumpError || 'none'),
     );
   }
 
-  // Connect through Chrome's standard Android ADB DevTools socket after
-  // explicitly enabling command-line support for non-rooted production builds.
-  await prepareChromeRemoteDebugging();
-
-  await waitFor(() => {
-    const activity = adb(['shell', 'dumpsys', 'activity', 'activities']);
-    const ps = adb(['shell', 'ps', '-A']);
-    const sockets = adb(['shell', 'sh', '-c', "cat /proc/net/unix | grep -i devtools_remote || true"]);
-    if (!/FirstRunActivity/.test(activity) && ps.includes('com.android.chrome') && sockets.includes('devtools_remote')) {
-      pass('Chrome DevTools socket available through the standard Android ADB interface');
-      console.log('Chrome activity ready; DevTools socket: ' + sockets.replace(/\s+/g, ' ').slice(0, 500));
-      return sockets;
-    }
-    return null;
-  }, 'Chrome Android DevTools socket after first-run setup', 60_000, 1_000).catch((error) => {
-    const ps = adb(['shell', 'ps', '-A']).split('\n').filter((line) => /com\.android\.chrome|org\.chromium/i.test(line)).slice(-12).join('\n');
-    const sockets = adb(['shell', 'sh', '-c', "cat /proc/net/unix | grep -i devtools_remote || true"]);
+  // The first-run Chrome process already exposes the browser-level CDP socket.
+  // Keep that process alive: restarting Chrome after editing Preferences can
+  // replace chrome_devtools_remote with a WebView-only socket, which exposes a
+  // browser target but no attachable tab.
+  let devToolsSocketNames = [];
+  try {
+    devToolsSocketNames = await waitFor(() => {
+      const activity = adb(['shell', 'dumpsys', 'activity', 'activities']);
+      const processTable = adb(['shell', 'ps', '-A']);
+      const sockets = adb(['shell', 'cat', '/proc/net/unix']).split('\n')
+        .filter((line) => /devtools_remote/i.test(line));
+      const socketNames = sockets
+        .map((line) => {
+          const path = line.trim().split(/\s+/).at(-1);
+          const name = path?.startsWith('@') ? path.slice(1) : '';
+          return /^(?:chrome|webview)_devtools_remote(?:_\d+)?$/i.test(name) ? name : null;
+        })
+        .filter(Boolean);
+      if (
+        !/FirstRunActivity/.test(activity)
+        && processTable.includes('com.android.chrome')
+        && socketNames.includes('chrome_devtools_remote')
+      ) {
+        pass('Chrome browser-level DevTools socket available');
+        console.log('Chrome DevTools sockets: ' + socketNames.join(', '));
+        return ['chrome_devtools_remote'];
+      }
+      return null;
+    }, 'Chrome browser-level DevTools socket after first-run setup', 60_000, 1_000);
+  } catch (error) {
+    const ps = adb(['shell', 'ps', '-A']).split('\n')
+      .filter((line) => /com\.android\.chrome|org\.chromium/i.test(line))
+      .slice(-12).join('\n');
+    const chromePids = ps.split('\n')
+      .map((line) => line.trim().split(/\s+/)[1])
+      .filter((pid) => /^\d+$/.test(pid || ''));
+    const processCmdlines = chromePids.map((pid) => {
+      try {
+        return 'PID ' + pid + ': ' + adb(['shell', 'cat', '/proc/' + pid + '/cmdline']).replaceAll('\0', ' ');
+      } catch (diagnosticError) {
+        return 'PID ' + pid + ': cmdline unavailable: ' + diagnosticError.message;
+      }
+    }).join('\n');
+    const unixSockets = adb(['shell', 'cat', '/proc/net/unix']).split('\n')
+      .filter((line) => /chrome|webview|devtools/i.test(line)).join('\n');
+    const commandLineFile = adb(['shell', 'cat', deviceChromeCommandLine]).trim();
     const activity = adb(['shell', 'dumpsys', 'activity', 'activities']).split('Hist #')[0].slice(0, 1_000);
     const ui = chromeUiNodes().slice(0, 30).join('\n');
-    const logcat = adb(['logcat', '-d', '-t', '500']).split('\n').filter((line) => /chrom(e|ium)|devtools|crash|fatal/i.test(line)).slice(-40).join('\n');
-    throw new Error(error.message + '\nChrome processes=\n' + (ps || 'none') + '\nDevTools sockets=' + (sockets || 'none') + '\nActivity snapshot=\n' + activity + '\nChrome UI=\n' + ui + '\nChrome logcat=\n' + logcat);
-  });
+    const logcat = adb(['logcat', '-d', '-t', '500']).split('\n')
+      .filter((line) => /chrom(e|ium)|devtools|crash|fatal/i.test(line))
+      .slice(-40).join('\n');
+    const diagnostics = [
+      'Chrome process table:', ps || 'none',
+      'Chrome process command lines:', processCmdlines || 'none',
+      'Chrome-related abstract UNIX sockets:', unixSockets || 'none',
+      'Expected browser DevTools socket: chrome_devtools_remote',
+      'Injected command-line file:', commandLineFile || 'empty',
+      'SELinux mode:', adb(['shell', 'getenforce']),
+      'Activity snapshot:', activity,
+      'Chrome UI:', ui,
+      'Chrome logcat:', logcat,
+    ].join('\n');
+    writeFileSync('artifacts/android-chrome-devtools-diagnostics.txt', diagnostics, 'utf8');
+    throw new Error(error.message + '\n' + diagnostics);
+  } finally {
+    if (selinuxMode === 'Enforcing') {
+      adb(['shell', 'setenforce', '1']);
+      pass('SELinux enforcement restored after Chrome command-line startup');
+    }
+  }
 
-  try { adb(['forward', '--remove', 'tcp:9222']); } catch { /* no previous forward */ }
-  adb(['forward', 'tcp:9222', 'localabstract:chrome_devtools_remote']);
+  let devToolsEndpoint = null;
+  let connectedDevToolsSocket = null;
+  for (const socketName of devToolsSocketNames) {
+    try {
+      try { adb(['forward', '--remove', 'tcp:9222']); } catch { /* no previous forward */ }
+      adb(['forward', 'tcp:9222', `localabstract:${socketName}`]);
+      const endpoint = await waitFor(async () => {
+        const response = await fetch('http://127.0.0.1:9222/json/version');
+        if (!response.ok) return null;
+        const version = await response.json();
+        return typeof version.webSocketDebuggerUrl === 'string' ? version : null;
+      }, `Chrome DevTools HTTP endpoint via ${socketName}`, 10_000, 500);
+      devToolsEndpoint = endpoint;
+      connectedDevToolsSocket = socketName;
+      pass(`Chrome DevTools HTTP endpoint responds via ${socketName}`);
+      break;
+    } catch (error) {
+      console.warn(`DevTools socket ${socketName} did not expose a usable Chrome endpoint: ${error.message}`);
+    }
+  }
+  assert.ok(
+    devToolsEndpoint && connectedDevToolsSocket,
+    `No usable Chrome DevTools endpoint for detected sockets: ${devToolsSocketNames.join(', ')}`,
+  );
   console.log(`ADB forwards: ${adb(['forward', '--list'])}`);
-
-  await waitFor(async () => {
-    const response = await fetch('http://127.0.0.1:9222/json/version');
-    return response.ok ? response.json() : null;
-  }, 'Chrome remote debugging endpoint', 30_000);
 
   browser = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9222', defaultViewport: null });
   const pages = await browser.pages();
-  page = pages.find((candidate) => candidate.url().includes('/kupol')) || pages[0] || await browser.newPage();
+  const targets = browser.targets();
+  const attachableTargets = targets.filter((target) => (
+    ['page', 'webview', 'background_page'].includes(target.type())
+  ));
+  const pageTarget = attachableTargets.find((target) => target.url().includes('/kupol'))
+    || attachableTargets.find((target) => target.type() === 'webview')
+    || attachableTargets[0]
+    || null;
+  page = pages.find((candidate) => candidate.url().includes('/kupol'))
+    || (pageTarget ? await pageTarget.page() : null)
+    || pages[0];
+  const targetInventory = targets.map((target) => ({
+    type: target.type(),
+    url: target.url(),
+    urlMatchesKupol: target.url().includes('/kupol'),
+  }));
+  assert.ok(
+    page,
+    'Android Chrome DevTools did not expose an existing attachable page. Targets: '
+      + JSON.stringify(targetInventory),
+  );
+  console.log(
+    `Attached to existing Android target (type=${pageTarget?.type() || 'visible-page'}, url=${page.url()})`,
+  );
+  // Android Chrome does not support Target.createTarget consistently. Reuse the
+  // already-open tab and navigate it, rather than asking Puppeteer to create one.
   await page.goto('about:blank');
   await page.evaluateOnNewDocument(() => {
     const NativeAudio = window.Audio;
@@ -530,7 +578,7 @@ try {
     }
   });
 
-  const health = await fetch(`${BASE}/api/health`);
+  const health = await fetch(`${HOST_BASE}/api/health`);
   assert.equal(health.status, 200, 'production health endpoint must return HTTP 200');
   assert.equal((await health.json()).ok, true, 'production health endpoint payload');
   await page.goto(`${BASE}/kupol`, { waitUntil: 'domcontentloaded', timeout: 120_000 });
@@ -601,20 +649,38 @@ try {
   pass('touch reset clears test effects and panel closes');
 
   // Rotate the actual Android virtual display, not just a desktop browser viewport.
-  adb(['shell', 'settings', 'put', 'system', 'user_rotation', '1']);
-  adb(['shell', 'wm', 'size', '2400x1080']);
-  await waitFor(async () => {
-    const dimensions = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
-    return dimensions.width > dimensions.height ? dimensions : null;
-  }, 'Android landscape rotation', 30_000);
+  // Keep the emulator's natural portrait resolution and ask WindowManager
+  // to rotate the display. Overriding wm size with an already-landscape value
+  // here can make Android swap it back to portrait after the rotation.
+  adb(['shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0']);
+  adb(['shell', 'wm', 'user-rotation', 'lock', '1']);
+  console.log('Android display rotation: ' + adb(['shell', 'wm', 'user-rotation']));
+  try {
+    await waitFor(async () => {
+      const dimensions = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+      return dimensions.width > dimensions.height ? dimensions : null;
+    }, 'Android landscape rotation', 30_000);
+  } catch (error) {
+    const diagnostics = [
+      'wm size: ' + adb(['shell', 'wm', 'size']),
+      'wm density: ' + adb(['shell', 'wm', 'density']),
+      'wm user-rotation: ' + adb(['shell', 'wm', 'user-rotation']),
+      'accelerometer_rotation: ' + adb(['shell', 'settings', 'get', 'system', 'accelerometer_rotation']),
+      'user_rotation: ' + adb(['shell', 'settings', 'get', 'system', 'user_rotation']),
+      'display state: ' + adb(['shell', 'dumpsys', 'display']).split('\n')
+        .filter((line) => /mCurrentOrientation|mCurrentRotation|rotation=|DisplayDeviceInfo|OverrideInfo/i.test(line))
+        .slice(0, 35).join('\n'),
+    ].join('\n');
+    writeFileSync('artifacts/android-landscape-diagnostics.txt', diagnostics, 'utf8');
+    throw new Error(error.message + '\n' + diagnostics);
+  }
   const landscape = await checkLayout(page, 'landscape/touch');
   assert.ok(landscape.width > landscape.height, 'emulator must really be in landscape orientation');
   await page.screenshot({ path: 'artifacts/kupol-android-landscape.png', type: 'png' });
   pass('Android emulator rotated to landscape and HUD remains inside the screen');
 
   // Restore portrait, then reload to verify the server-backed session resumes.
-  adb(['shell', 'settings', 'put', 'system', 'user_rotation', '0']);
-  adb(['shell', 'wm', 'size', '1080x2400']);
+  adb(['shell', 'wm', 'user-rotation', 'lock', '0']);
   await waitFor(async () => {
     const dimensions = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
     return dimensions.height > dimensions.width ? dimensions : null;
@@ -646,40 +712,8 @@ try {
   pass('Android screenshots and emulator evidence saved');
   console.log('ANDROID EMULATOR SMOKE PASS');
 } catch (error) {
-  console.error('ANDROID EMULATOR SMOKE FAIL: ' + (error.stack || error));
-  try {
-    mkdirSync('artifacts', { recursive: true });
-    let activity = 'unavailable';
-    let ui = 'unavailable';
-    let logcat = 'unavailable';
-    let screenshot = 'not captured';
-    try { activity = adb(['shell', 'dumpsys', 'activity', 'activities']).split('\n').slice(0, 80).join('\n'); } catch (diagnosticError) { activity = String(diagnosticError); }
-    try { ui = chromeUiNodes().join('\n') || 'UI hierarchy empty'; } catch (diagnosticError) { ui = String(diagnosticError); }
-    try {
-      logcat = adb(['logcat', '-d', '-t', '800']).split('\n')
-        .filter((line) => /chrom(e|ium)|devtools|fatal|exception|crash|AndroidRuntime/i.test(line))
-        .slice(-160).join('\n');
-    } catch (diagnosticError) { logcat = String(diagnosticError); }
-    try {
-      writeFileSync('artifacts/kupol-android-failure.png', execFileSync('adb', ['exec-out', 'screencap', '-p'], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 15_000 }));
-      screenshot = 'artifacts/kupol-android-failure.png';
-    } catch (diagnosticError) { screenshot = 'capture failed: ' + String(diagnosticError); }
-    writeFileSync('artifacts/kupol-android-failure.txt', [
-      'Failure: ' + (error.stack || error),
-      'Screenshot: ' + screenshot,
-      'Activity snapshot:\n' + activity,
-      'Chrome UI hierarchy:\n' + ui,
-      'Filtered logcat:\n' + logcat,
-    ].join('\n\n'));
-    console.log('Android failure diagnostics saved: ' + screenshot + ', artifacts/kupol-android-failure.txt');
-  } catch (diagnosticError) {
-    console.warn('Could not save Android failure diagnostics: ' + String(diagnosticError));
-  }
+  console.error(`ANDROID EMULATOR SMOKE FAIL: ${error.stack || error}`);
   process.exitCode = 1;
 } finally {
   if (browser) await browser.disconnect().catch(() => {});
-  // The emulator is disposable, but leave no persistent debug-app setting or
-  // command-line override behind if this script is reused on a developer device.
-  try { adb(['shell', 'am', 'clear-debug-app']); } catch { /* emulator may already be shutting down */ }
-  try { adb(['shell', 'rm', '-f', '/data/local/tmp/chrome-command-line']); } catch { /* emulator may already be shutting down */ }
 }
