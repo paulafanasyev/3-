@@ -148,6 +148,9 @@ export async function bootKupol() {
   // Качество картинки считает сам игрок: на чужой машине FPS не измерить (см.
   // шапку perfGovernor.js), поэтому часы берём отсюда, а не из замерщика.
   let rangeOpen = false;
+  // A late first game snapshot must not override a destination explicitly
+  // selected in the Nuclear Test Range while the new party is starting.
+  let userCameraIntent = false;
   const perf = attachPerfGovernor({ viewer, scene: viewer.scene, root }, {
     isBusy: () => rangeOpen || layers.nuclearLive(),
     onNotice: (text) => hud.toast(text),
@@ -160,6 +163,7 @@ export async function bootKupol() {
       // кадр, который игрок разглядывает, и красота мерилась бы замерщиком.
       if (open) perf.toFull();
     },
+    onCameraIntent: () => { userCameraIntent = true; },
   });
   // настоящие слои GEV (самолёты, спутники, землетрясения, запуски) поверх партии
   const liveLayers = createLiveLayers(viewer, (st) => hud.live(st));
@@ -187,7 +191,11 @@ export async function bootKupol() {
         firstState = false;
         const me = state.nations.find((n) => n.id === state.nationId);
         const home = state.cities.find((c) => c.owner === me.id)?.cell ?? state.units.find((u) => u.owner === me.id)?.cell;
-        if (home !== undefined) flyToCell(viewer, geometry, home, 2_400_000, 3.5);
+        if (home !== undefined && !userCameraIntent) {
+          flyToCell(viewer, geometry, home, 2_400_000, 3.5);
+        } else if (home !== undefined) {
+          console.info('[Купол] Skipping initial home flight: the user already selected a camera destination.');
+        }
       }
       redraw();
     },
