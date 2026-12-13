@@ -240,9 +240,28 @@ async function prepareChromeRemoteDebugging() {
   }
   pass('Android ADB debugging is enabled for Chrome DevTools socket discovery');
 
-  // Official production Chrome builds ignore /data/local/tmp/chrome-command-line
-  // until this chrome://flags setting is explicitly enabled. The command-line
-  // file's argv[0] must be "_" on non-rooted Android builds.
+  // Prefer behavioral proof over requiring a particular Chrome settings UI.
+  // The startup command line can already expose the standard DevTools socket on
+  // Play Store images; when it does, the later /json/version request proves the
+  // endpoint itself before Puppeteer attaches. Keep the flags UI as a fallback
+  // only when the real socket is not available.
+  let startupSocket = null;
+  try {
+    startupSocket = await waitFor(() => {
+      const sockets = adb(['shell', 'sh', '-c', "cat /proc/net/unix | grep -i devtools_remote || true"]);
+      return sockets.includes('devtools_remote') ? sockets : null;
+    }, 'Chrome DevTools socket from the startup command line', 15_000, 500);
+  } catch {
+    // No socket yet: continue through the supported Chrome flags UI below.
+  }
+  if (startupSocket) {
+    pass('Chrome DevTools socket is already active from the startup command line');
+    return;
+  }
+
+  // Official production Chrome builds may ignore /data/local/tmp/chrome-command-line
+  // until this setting is explicitly enabled. On non-rooted Play Store builds,
+  // retain the UI route when the behavioral socket check above did not succeed.
   const flagsUrl = 'chrome://flags';
   await navigateChromeFlagsPage(flagsUrl, 'initial navigation');
   const flagNode = await waitForChromeFlagsSettingsRow(flagsUrl, 30_000);
