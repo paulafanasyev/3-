@@ -179,6 +179,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $PWD 'kupol-windows-smoke'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
           Expand-Archive -Path (Join-Path $PWD 'artifacts/Kupol-win64.zip') -DestinationPath $root -Force
           $exe = Join-Path $root 'Kupol/Kupol.exe'
           $signature = Get-AuthenticodeSignature -FilePath $exe
