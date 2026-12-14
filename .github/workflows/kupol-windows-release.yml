@@ -18,7 +18,7 @@ on:
       - '.github/workflows/kupol-windows-release.yml'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: kupol-windows-release-${{ github.head_ref || github.ref_name }}
@@ -86,9 +86,79 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  sign-windows:
+    name: Authenticode-sign Windows package when a certificate is configured
+    needs: build-windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      signed: ${{ steps.mode.outputs.signed }}
+    steps:
+      - name: Check out signing script
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Download built Windows package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: kupol-windows-x64
+          path: incoming
+
+      - name: Decide whether this release can be signed
+        id: mode
+        shell: pwsh
+        env:
+          PFX_BASE64: ${{ secrets.KUPOL_CODESIGN_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.KUPOL_CODESIGN_PFX_PASSWORD }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $releasePush = $env:EVENT_NAME -eq 'push' -and $env:REF_NAME -eq 'release/kupol-win-vercel-2026-11'
+          $hasCertificate = -not [string]::IsNullOrWhiteSpace($env:PFX_BASE64) -and -not [string]::IsNullOrWhiteSpace($env:PFX_PASSWORD)
+          $enabled = $releasePush -and $hasCertificate
+          $value = if ($enabled) { 'true' } else { 'false' }
+          "signed=$value" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          if ($enabled) {
+            Write-Host 'A release push and both signing secrets are present; Authenticode signing will run.'
+          } else {
+            Write-Warning 'No signing certificate is available for this event. The package will remain explicitly unsigned.'
+          }
+
+      - name: Sign, verify and package Windows executable
+        if: steps.mode.outputs.signed == 'true'
+        shell: pwsh
+        env:
+          PFX_BASE64: ${{ secrets.KUPOL_CODESIGN_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.KUPOL_CODESIGN_PFX_PASSWORD }}
+        run: |
+          ./scripts/sign-kupol-windows.ps1 -InputZip incoming/Kupol-win64.zip -OutputDirectory release-package
+
+      - name: Preserve original unsigned package
+        if: steps.mode.outputs.signed != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $releaseDir = Join-Path $PWD 'release-package'
+          New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
+          Copy-Item -LiteralPath (Join-Path $PWD 'incoming/Kupol-win64.zip') -Destination $releaseDir
+          Copy-Item -LiteralPath (Join-Path $PWD 'incoming/Kupol-win64.zip.sha256') -Destination $releaseDir
+
+      - name: Upload final Windows release package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: kupol-windows-release
+          path: |
+            release-package/Kupol-win64.zip
+            release-package/Kupol-win64.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+
   test-windows:
     name: Run packaged executable on Windows
-    needs: build-windows
+    needs: sign-windows
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -100,8 +170,22 @@ jobs:
       - name: Download Windows package
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: kupol-windows-x64
+          name: kupol-windows-release
           path: artifacts
+
+      - name: Verify Authenticode signature when a signed package was produced
+        if: needs.sign-windows.outputs.signed == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $PWD 'kupol-windows-smoke'
+          Expand-Archive -Path (Join-Path $PWD 'artifacts/Kupol-win64.zip') -DestinationPath $root -Force
+          $exe = Join-Path $root 'Kupol/Kupol.exe'
+          $signature = Get-AuthenticodeSignature -FilePath $exe
+          if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate) {
+            throw "Signed package failed Windows Authenticode verification: $($signature.Status)"
+          }
+          Write-Host "AUTHENTICODE PASS on Windows runner: $($signature.SignerCertificate.Subject)"
 
       - name: Launch executable and verify a real game session
         shell: pwsh
@@ -279,14 +363,16 @@ jobs:
 
   publish-release:
     name: Publish Windows release candidate
-    needs: [test-windows, browser-qa, android-emulator]
+    needs: [sign-windows, test-windows, browser-qa, android-emulator]
+    permissions:
+      contents: write
     if: github.event_name == 'push' && github.ref_name == 'release/kupol-win-vercel-2026-11'
     runs-on: ubuntu-24.04
     steps:
       - name: Download tested Windows package
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: kupol-windows-x64
+          name: kupol-windows-release
           path: release
 
       - name: Verify Windows package checksum
@@ -301,6 +387,7 @@ jobs:
       - name: Create GitHub prerelease
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WINDOWS_SIGNED: ${{ needs.sign-windows.outputs.signed }}
         run: |
           cat > release-notes.md <<'EOF'
           «Купол» 1.0.0-rc.10 — Windows x64, Browser and Android Chrome QA.
@@ -313,8 +400,22 @@ jobs:
           - Stage 2 hybrid game core uses the isolated /ws/nuclear endpoint; the existing /ws game protocol remains separate.
           - Public WebSocket endpoints cap concurrent clients and rate-limit abusive message bursts.
           - Security update: transitive protobufjs is locked to 8.8.1; the dependency audit passed with zero vulnerabilities.
+          EOF
+          if [[ "$WINDOWS_SIGNED" == "true" ]]; then
+            cat >> release-notes.md <<'EOF'
 
-          Extract the ZIP completely and run Kupol/Kupol.exe. If Windows SmartScreen warns about an unsigned executable, use “More info” → “Run anyway”.
+          - Kupol.exe has a verified Authenticode signature with an RFC 3161 timestamp (SHA-256).
+          - SmartScreen reputation may still take time to accumulate after first publication.
+          EOF
+          else
+            cat >> release-notes.md <<'EOF'
+
+          - Kupol.exe is unsigned because no code-signing certificate was configured in GitHub Actions.
+          - Windows SmartScreen may warn; use “More info” → “Run anyway” only if you trust this release and verified its published checksum.
+          EOF
+          fi
+          cat >> release-notes.md <<'EOF'
+
           The application listens only on 127.0.0.1; it is not exposed to the network.
           EOF
           if gh release view kupol-v1.0.0-rc.10-win --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
