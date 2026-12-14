@@ -303,7 +303,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > release-notes.md <<'EOF'
-          «Купол» 1.0.0-rc.9 — Windows x64, Browser and Android Chrome QA.
+          «Купол» 1.0.0-rc.10 — Windows x64, Browser and Android Chrome QA.
 
           - Portable ZIP with Kupol.exe; Node.js is not required.
           - The packaged executable starts the local game server and opens /kupol in the browser.
@@ -312,18 +312,19 @@ jobs:
           - Android Chrome gameplay and touch behavior are gated by Pixel 7 Pro emulator tests; this does not claim a signed native Android APK.
           - Stage 2 hybrid game core uses the isolated /ws/nuclear endpoint; the existing /ws game protocol remains separate.
           - Public WebSocket endpoints cap concurrent clients and rate-limit abusive message bursts.
+          - Security update: transitive protobufjs is locked to 8.8.1; the dependency audit passed with zero vulnerabilities.
 
           Extract the ZIP completely and run Kupol/Kupol.exe. If Windows SmartScreen warns about an unsigned executable, use “More info” → “Run anyway”.
           The application listens only on 127.0.0.1; it is not exposed to the network.
           EOF
-          if gh release view kupol-v1.0.0-rc.9-win --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if gh release view kupol-v1.0.0-rc.10-win --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Existing verified Windows prerelease found; preserving its published assets."
           else
-            gh release create kupol-v1.0.0-rc.9-win \
+            gh release create kupol-v1.0.0-rc.10-win \
               release/Kupol-win64.zip \
               release/Kupol-win64.zip.sha256 \
               --repo "$GITHUB_REPOSITORY" \
-              --title "«Купол» 1.0.0-rc.9 — Windows + Browser + Android QA" \
+              --title "«Купол» 1.0.0-rc.10 — Windows + Browser + Android QA" \
               --target "$GITHUB_SHA" \
               --notes-file release-notes.md \
               --prerelease
