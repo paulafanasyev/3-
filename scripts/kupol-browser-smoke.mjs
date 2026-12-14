@@ -43,12 +43,19 @@ export async function startDevServer({ timeoutMs = 60000, scenario = null } = {}
   return { url, stop: () => proc.kill('SIGKILL'), get log() { return log; } };
 }
 
-async function cdp(port) {
+async function cdp(port, { timeoutMs = 60000 } = {}) {
   let version = null;
-  for (let i = 0; i < 200 && !version; i += 1) {
-    try { version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json(); } catch { await sleep(100); }
+  const startedAt = Date.now();
+  let attempts = 0;
+  while (!version && Date.now() - startedAt < timeoutMs) {
+    attempts += 1;
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/version`);
+      if (response.ok) version = await response.json();
+    } catch { /* Chrome may need several seconds before DevTools is ready. */ }
+    if (!version) await sleep(100);
   }
-  if (!version) throw new Error('Chrome не открыл порт отладки');
+  if (!version) throw new Error(`Chrome не открыл порт отладки за ${timeoutMs} ms (${attempts} попыток)`);
   const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('CDP: нет соединения')); });
