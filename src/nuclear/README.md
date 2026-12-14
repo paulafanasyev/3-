@@ -39,7 +39,9 @@ unit positions are generated randomly inside abstract zones.
   `game:civilians`; they are the civilians counted in a blast. Rescue units reduce losses.
 - Game ends when DEFCON 1 time runs out or no launcher has ammo and nothing is in flight.
 
-### WebSocket protocol (`/ws`)
+### WebSocket protocol (`/ws/nuclear`)
+
+This route is isolated from the existing Kupol turn-based game endpoint at `/ws`.
 
 Client → server:
 

@@ -7,21 +7,37 @@ import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { createGameSession } from './src/nuclear/session.js';
+import { createSessionRegistry, createSessionConnection } from './src/game/sessions.js';
+import { createGameSession as createNuclearGameSession } from './src/nuclear/session.js';
+
+// Партии переживают обрыв связи и перезагрузку страницы: 10 минут по токену (game:resume).
+const gameSessions = createSessionRegistry();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const port = Number(process.env.PORT || 4173);
-// Safe default: loopback only. Public binding must be explicit (HOST=0.0.0.0).
-const host = process.env.HOST || '127.0.0.1';
+const isVercel = process.env.VERCEL === '1';
+// Vercel's Node-server detector selects server.js directly (not server.ts),
+// so apply the platform binding here rather than relying on server.ts side effects.
+const host = isVercel ? '0.0.0.0' : (process.env.HOST || '127.0.0.1');
 const dist = path.join(__dirname, 'dist');
 const indexHtml = path.join(dist, 'index.html');
 
 const WS_PATH = '/ws';
+const NUCLEAR_WS_PATH = '/ws/nuclear';
 const WS_MAX_PAYLOAD = 64 * 1024;
+const configuredMaxWsClients = Number(process.env.GEV_MAX_WS_CLIENTS || 128);
+const MAX_WS_CLIENTS = Number.isInteger(configuredMaxWsClients)
+  && configuredMaxWsClients > 0
+  && configuredMaxWsClients <= 5_000
+  ? configuredMaxWsClients
+  : 128;
+const MAX_WS_MESSAGES_PER_SECOND = 60;
 const WS_HEARTBEAT_MS = 30_000;
 const MAX_MESSAGE_TYPE_LENGTH = 64;
-const apiProxiesEnabled = process.env.GEV_API_PROXIES !== '0';
+// Vercel deploys the game without devDependencies; its Node-server entrypoint
+// must not import Vite, which is only the parent app's optional API-proxy host.
+const apiProxiesEnabled = !isVercel && process.env.GEV_API_PROXIES !== '0';
 const allowedOrigins = new Set(
   (process.env.GEV_ALLOWED_ORIGINS || '')
     .split(',')
@@ -126,19 +142,43 @@ function sendStatus(res, status, headers = {}) {
 }
 
 async function sendFile(req, res, filePath, stat, cacheControl) {
-  res.writeHead(200, {
+  const headers = {
     'Content-Type': MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream',
-    'Content-Length': stat.size,
     'Last-Modified': stat.mtime.toUTCString(),
     'Cache-Control': cacheControl,
     'X-Content-Type-Options': 'nosniff',
-  });
+    'Accept-Ranges': 'bytes',
+  };
+  // Без Range браузер не может дочитать Ogg до последнего заголовка и берёт
+  // длительность наугад: гимн на экране позора показывал duration=NaN.
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+  let from = 0;
+  let to = stat.size - 1;
+  if (range && (range[1] !== '' || range[2] !== '')) {
+    if (range[1] === '') from = Math.max(stat.size - Number(range[2]), 0);
+    else {
+      from = Number(range[1]);
+      if (range[2] !== '') to = Math.min(Number(range[2]), stat.size - 1);
+    }
+    if (from > to || from >= stat.size) {
+      res.writeHead(416, { ...headers, 'Content-Length': 0, 'Content-Range': `bytes */${stat.size}` });
+      res.end();
+      return;
+    }
+    res.writeHead(206, {
+      ...headers,
+      'Content-Length': to - from + 1,
+      'Content-Range': `bytes ${from}-${to}/${stat.size}`,
+    });
+  } else {
+    res.writeHead(200, { ...headers, 'Content-Length': stat.size });
+  }
   if (req.method === 'HEAD') {
     res.end();
     return;
   }
   await new Promise((resolve, reject) => {
-    const stream = fs.createReadStream(filePath);
+    const stream = fs.createReadStream(filePath, { start: from, end: to });
     stream.on('error', reject);
     res.on('close', resolve);
     stream.pipe(res);
@@ -169,6 +209,8 @@ async function handle(req, res) {
       service: 'nuclear-gods-eye',
       apiProxies: Boolean(vite),
       websocket: wss.clients.size,
+      maxWebSocketClients: MAX_WS_CLIENTS,
+      activeGameSessions: gameSessions.size,
       timestamp: new Date().toISOString(),
     });
     return;
@@ -238,10 +280,16 @@ server.on('upgrade', (req, socket, head) => {
   } catch {
     return;
   }
-  if (pathname !== WS_PATH) return; // other upgrade handlers (API proxies) own it
+  if (pathname !== WS_PATH && pathname !== NUCLEAR_WS_PATH) return; // other upgrade handlers (API proxies) own it
 
   if (!originAllowed(req)) {
     socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+
+  if (wss.clients.size >= MAX_WS_CLIENTS) {
+    socket.write('HTTP/1.1 503 Service Unavailable\r\nRetry-After: 15\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
     socket.destroy();
     return;
   }
@@ -253,7 +301,7 @@ function send(socket, payload) {
   if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(payload));
 }
 
-wss.on('connection', (socket) => {
+wss.on('connection', (socket, req) => {
   socket.isAlive = true;
   socket.on('pong', () => {
     socket.isAlive = true;
@@ -262,12 +310,37 @@ wss.on('connection', (socket) => {
     console.warn('[nuclear-gods-eye] websocket error:', error.message);
   });
 
-  const session = createGameSession({ send: (payload) => send(socket, payload) });
-  socket.on('close', () => session.dispose());
-
   send(socket, { type: 'runtime:ready', version: 1 });
 
+  // Nuclear Stage 2 is isolated from the existing Kupol game protocol at /ws.
+  const isNuclearConnection = new URL(req.url, 'http://localhost').pathname === NUCLEAR_WS_PATH;
+  const nuclearSession = isNuclearConnection
+    ? createNuclearGameSession({ send: (payload) => send(socket, payload) })
+    : null;
+  const game = nuclearSession ? null : createSessionConnection({
+    socket,
+    registry: gameSessions,
+    onUnknown: () => send(socket, { type: 'error', code: 'UNKNOWN_GAME_MESSAGE' }),
+  });
+  socket.on('close', () => {
+    if (nuclearSession) nuclearSession.dispose();
+    else game.close();
+  });
+
+  let messageWindowStart = Date.now();
+  let messageWindowCount = 0;
   socket.on('message', (raw, isBinary) => {
+    const now = Date.now();
+    if (now - messageWindowStart >= 1000) {
+      messageWindowStart = now;
+      messageWindowCount = 0;
+    }
+    messageWindowCount += 1;
+    if (messageWindowCount > MAX_WS_MESSAGES_PER_SECOND) {
+      send(socket, { type: 'error', code: 'RATE_LIMIT' });
+      if (messageWindowCount > MAX_WS_MESSAGES_PER_SECOND * 2) socket.close(1008, 'rate limit');
+      return;
+    }
     if (isBinary) {
       send(socket, { type: 'error', code: 'BINARY_NOT_SUPPORTED' });
       return;
@@ -292,15 +365,20 @@ wss.on('connection', (socket) => {
     }
 
     if (message.type.startsWith('game:')) {
-      try {
-        if (!session.handle(message)) send(socket, { type: 'error', code: 'UNKNOWN_GAME_MESSAGE' });
-      } catch (error) {
-        console.warn('[nuclear-gods-eye] game session error:', error);
-        send(socket, { type: 'error', code: 'GAME_ERROR' });
+      if (nuclearSession) {
+        try {
+          if (!nuclearSession.handle(message)) send(socket, { type: 'error', code: 'UNKNOWN_GAME_MESSAGE' });
+        } catch (error) {
+          console.warn('[nuclear-gods-eye] nuclear game session error:', error);
+          send(socket, { type: 'error', code: 'GAME_ERROR' });
+        }
+      } else {
+        game.message(raw, false);
       }
       return;
     }
 
+    // Остальные сообщения пока только подтверждают транспорт.
     send(socket, { type: 'runtime:ack', messageType: message.type });
   });
 });
@@ -328,6 +406,7 @@ function shutdown(signal) {
   shuttingDown = true;
   console.log(`[nuclear-gods-eye] ${signal} received, shutting down`);
   clearInterval(heartbeat);
+  gameSessions.dispose();
   for (const socket of wss.clients) socket.terminate();
   wss.close();
   Promise.resolve(vite?.close())

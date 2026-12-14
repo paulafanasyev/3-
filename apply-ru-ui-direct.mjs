@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { repairIdentifiers } from './scripts/repair-i18n-identifiers.mjs';
 
 const replacements = {
   'src/data/rocketLaunches.js': [
@@ -107,15 +108,21 @@ const replacements = {
   ],
 };
 
+// Whole uppercase tokens are translated only as complete words; never inside
+// identifiers such as ROCKET_MISSION_ID or REPLAY_ORBIT_DURATION_SEC.
+const applyPair = (source, from, to) => (/^[A-Z]+$/.test(from)
+  ? source.replace(new RegExp('(?<![A-Za-z0-9_$])' + from + '(?![A-Za-z0-9_$])', 'g'), () => to)
+  : source.split(from).join(to));
+
 let changed = 0;
 for (const [file, pairs] of Object.entries(replacements)) {
   let text = fs.readFileSync(file, 'utf8');
   for (const [from, to] of pairs) {
     const before = text;
-    text = text.split(from).join(to);
+    text = applyPair(text, from, to);
     if (text !== before) changed++;
   }
-  fs.writeFileSync(file, text);
+  fs.writeFileSync(file, repairIdentifiers(text).text);
 }
 
 console.log(`Direct Russian UI replacements: ${changed}`);
