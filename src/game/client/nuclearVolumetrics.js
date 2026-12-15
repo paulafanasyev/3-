@@ -587,6 +587,7 @@ uniform vec4 u_fbTint;
 uniform float u_fbCut;
 uniform float u_fbRoughness;
 uniform float u_fbKnee;
+uniform float u_fbTminWeight;
 uniform vec4 u_head;
 uniform vec4 u_headShape;
 uniform vec4 u_headColA;
@@ -1462,7 +1463,7 @@ void main() {
         float lum = bbLum(tloc) * u_fbLook.y;
         // Source vol_light.glh::fb_knee: 10 before t_min, 4 at the thermal minimum.
         lum /= 1.0 + lum * u_exposure / max(u_fbKnee, 1e-4);
-        lum *= max(1.0 + mix(0.3, 1.0, smoothstep(10.0, 4.0, u_fbKnee)) * fireballMottle, 0.0);
+        lum *= max(1.0 + mix(0.3, 1.0, clamp(u_fbTminWeight, 0.0, 1.0)) * fireballMottle, 0.0);
         lum *= 1.0 - clamp(u_fbShape.w, 0.0, 1.0) * smoothstep(0.35, 0.7, blotch) * 0.85;
         emit += bc * lum * (fbo * kf) / max(wsum, 1e-9);
       }
@@ -1641,7 +1642,7 @@ export function createNuclearVolumetrics({
     u_exposure: 1,
     u_fb: new Cesium.Cartesian4(), u_fbLook: new Cesium.Cartesian4(),
     u_fbShape: new Cesium.Cartesian4(), u_fbTint: new Cesium.Cartesian4(), u_fbCut: -1e9,
-    u_fbRoughness: 0, u_fbKnee: 10,
+    u_fbRoughness: 0, u_fbKnee: 10, u_fbTminWeight: 0,
     u_head: new Cesium.Cartesian4(), u_headShape: new Cesium.Cartesian4(),
     u_headColA: new Cesium.Cartesian4(), u_headColB: new Cesium.Cartesian4(),
     u_headHeat: new Cesium.Cartesian4(), u_headDetail: new Cesium.Cartesian4(), u_lobes: 0,
@@ -1841,6 +1842,7 @@ export function createNuclearVolumetrics({
     uniforms.u_fbCut = fb.cut;
     uniforms.u_fbRoughness = fb.roughness;
     uniforms.u_fbKnee = fb.displayKnee;
+    uniforms.u_fbTminWeight = fb.thermalMinWeight;
 
     const hd = st.head;
     uniforms.u_head.x = 0; uniforms.u_head.y = hd.y; uniforms.u_head.z = 0; uniforms.u_head.w = hd.density > 0.002 ? hd.r : 0;
