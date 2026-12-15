@@ -21,8 +21,8 @@ The hashes below are Git blob SHAs at the audited upstream revision, not claims 
 | `games/atomic-bombs/scripts/core/main.gd` | `f44a399f3ed87b2dbd4283b45aec4c2e732cbdb9` | Application and scene flow |
 | `games/atomic-bombs/scripts/fx/explosion.gd` | `94d629381dff9e2c84e822b0ababe9abe47063c3` | Explosion presentation |
 | `games/atomic-bombs/scripts/fx/explosion_profile.gd` | `5e1bd7f8aeac020bbc2c73c3ae8261a76493efe7` | Visual profile interpretation and fireball maturity tracks |
-| `games/atomic-bombs/shaders/compute/vol_fields.glh` | `07b7ada083f16815fee91b07cb21bf8e7062d3a8` | Fireball roughness envelope and surface field reference |
-| `games/atomic-bombs/shaders/compute/vol_light.glh` | `925a2d237e62ac5d7b78f4063c026cc3601a4ee5` | Thermal-minimum fireball luminance knee reference |
+| `games/atomic-bombs/shaders/compute/vol_fields.glh` | `07b7ada083f16815fee91b07cb21bf8e7062d3a8` | Fireball roughness plus convective-cell and soot-skin field port |
+| `games/atomic-bombs/shaders/compute/vol_light.glh` | `925a2d237e62ac5d7b78f4063c026cc3601a4ee5` | Thermal-minimum knee and soot-aware fireball lighting reference |
 | `games/atomic-bombs/shaders/compute/vol_params.glh` | `0c1196825da5ceca937d78dc68ad6854a4938972` | Meaning of fireball maturity controls reference |
 | `games/atomic-bombs/scripts/physics/blast_physics.gd` | `a9fff0690c5cc6130204accca67b634fb647cbea` | Visual/environment response reference |
 | `games/atomic-bombs/scripts/city_v3/salt_layout.gd` | `3a14a1df765f958c86828be81d01aacdf4e38f42` | Procedural environment reference |
@@ -36,7 +36,7 @@ The hashes below are Git blob SHAs at the audited upstream revision, not claims 
 ### Kupol migration and rights status
 
 - Kupol is a browser/Cesium application. Godot scenes, GDScript and Godot shaders must be adapted to native JavaScript/WebGL/Cesium; they are not directly executable in the browser build.
-- The Cesium fireball maturity adaptation re-expresses the formulas and parameter meanings from the pinned explosion_profile.gd, vol_fields.glh, vol_light.glh and vol_params.glh in JavaScript/GLSL; the Godot runtime files are not included.
+- The Cesium fireball adaptation re-expresses the pinned profile timelines and shader fields in JavaScript/GLSL: separate nuclear convective cells and soot lanes affect local temperature, radiance and fireball albedo, while the conventional/thermobaric display branch remains separate. The port uses the existing procedural WebGL noise basis rather than importing upstream noise textures. The Godot runtime files are not included.
 - No upstream Godot project, runtime executable or full asset tree is copied by this port.
 - Every future imported code file or asset must record its upstream path, pinned source commit, blob SHA, licence, author attribution, and integration status.
 - Third-party models, images, textures, sounds and libraries are blocked from import until their individual terms and redistribution rights are verified. Unknown rights are **NOT PROVEN**, not PASS.

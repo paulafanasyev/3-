@@ -469,6 +469,7 @@ export function blastShapeAt(profile = {}, zones = {}, yieldKt = 1000, s = 0) {
       squash: num(art.fireball_squash, surface ? 1.05 : 1),
       // Source ExplosionProfile.fireball_state: rapatronic mottling is early;
       // surface roughness has its own later fb_rough_t2 timeline.
+      nuclear,
       mottle: nuclear ? clamp01(1 - s / Math.max(t2 * num(art.mottle_t2, 2.5), 1e-4)) : 0,
       roughness: fireballRoughnessAt(profile, kt, s),
       thermalMinWeight: fireballThermalMinimumWeightAt(profile, kt, s),
@@ -588,6 +589,7 @@ uniform float u_fbCut;
 uniform float u_fbRoughness;
 uniform float u_fbKnee;
 uniform float u_fbTminWeight;
+uniform float u_fbNuclear;
 uniform vec4 u_head;
 uniform vec4 u_headShape;
 uniform vec4 u_headColA;
@@ -1018,10 +1020,13 @@ void shellDensity(vec4 sh, int k, vec3 p, vec3 ph, out float di, out float diw) 
   if (k == 1) dsh = abs(dsh + sh.z * 0.25) - sh.z * 0.25;
   shellCore(sh, k, psh, ph, dsh, di, diw);
 }
-float fireballDensity(vec3 p, out float lqOut, out float blotch, out float mottOut) {
+float fireballDensity(vec3 p, out float lqOut, out float blotch, out float mottOut,
+  out float cellsOut, out float sootOut) {
   lqOut = 2.0;
   blotch = 0.5;
   mottOut = 0.0;
+  cellsOut = 0.5;
+  sootOut = 0.0;
   if (u_fb.w <= 0.0 || u_fbLook.w <= 0.0) return 0.0;
   float radius = max(u_fb.w, 1.0);
   vec3 qu = (p - u_fb.xyz) / radius;
@@ -1034,7 +1039,8 @@ float fireballDensity(vec3 p, out float lqOut, out float blotch, out float mottO
   // Atomic Bombs 3.4 vol_fields.glh: early surface is nearly spherical;
   // turbulence grows later on a separate profile timeline.
   vec3 dir = q / max(lq, 1e-3);
-  vec3 nq = (mix(dir, qu, 0.58 * rough) + qu * 0.12) * u_fbShape.z * 0.18
+  float sc = u_fbShape.z * 0.18;
+  vec3 nq = (mix(dir, qu, 0.58 * rough) + qu * 0.12) * sc
     + vec3(u_seed, u_seed * 0.7, u_age * 0.02);
   vec3 nr = mat3(vec3(0.80, 0.36, -0.48), vec3(-0.60, 0.48, -0.64), vec3(0.0, 0.80, 0.60)) * nq;
   float n1 = nlf(nq);
@@ -1054,6 +1060,28 @@ float fireballDensity(vec3 p, out float lqOut, out float blotch, out float mottO
     float bl = nlf(qu * 0.55 + vec3(u_seed * 0.31, 2.0, u_seed * 0.17));
     float sp = nbl(qu * 0.42 + vec3(4.0, u_seed * 0.53, 1.0));
     mottOut = mot * mot * mot * (0.8 * (bl - 0.5) + smoothstep(0.84, 0.95, sp));
+  }
+  if (u_fbNuclear > 0.5) {
+    // Atomic Bombs 3.4 vol_fields.glh: convective cells are sampled in volume
+    // coordinates, while soot forms separately in the gaps as the outer skin cools.
+    mat3 rot = mat3(
+      vec3(0.80, 0.36, -0.48),
+      vec3(-0.60, 0.48, -0.64),
+      vec3(0.0, 0.80, 0.60));
+    vec3 layer = rot * (qu * sc * 0.98 + vec3(u_seed, u_seed * 0.7, u_age * 0.02));
+    vec3 warp = layer + vec3(n2 - 0.5, n1 - 0.5, n1 - n2) * 0.109;
+    float cellN = nlf(warp * 0.9 + 7.7);
+    float seams = nbl(warp * 1.7 + 1.9);
+    float flakes = nbl(layer * 4.3 + cellN * 0.24);
+    cellsOut = clamp(0.5 + 0.82 * (cellN - 0.50) + 0.53 * (seams - 0.5)
+      + 0.21 * (flakes - 0.5) + 0.18 * (n1 - 0.5)
+      - 0.27 * smoothstep(-0.18, 0.0, edge), 0.0, 1.0);
+    float skin = clamp(u_fbShape.w, 0.0, 1.0);
+    if (skin > 0.0) {
+      float cn = nbl(qu * 1.6 + vec3(u_seed * 0.7, 3.3, 1.1));
+      float threshold = 0.18 + 0.34 * skin;
+      sootOut = skin * (1.0 - smoothstep(threshold - 0.1, threshold + 0.1, cn));
+    }
   }
   return smoothstep(mix(0.008, 0.05, rough), -mix(0.03, 0.12, rough), dd);
 }
@@ -1302,7 +1330,9 @@ void main() {
     float ds = stemDensity(p, sdS, sn);
     float dk = skirtDensity(p, sdK, kn);
     float fireballMottle;
-    float df = fireballDensity(ph, lq, blotch, fireballMottle);
+    float fireballCells;
+    float fireballSoot;
+    float df = fireballDensity(ph, lq, blotch, fireballMottle, fireballCells, fireballSoot);
     float fbo = df * u_fbLook.w;
     float dr = ringDensity(ph, sdR);
     float di0;
@@ -1363,7 +1393,10 @@ void main() {
         smoothstep(0.18, 0.75, clamp(p.y / max(u_stem.y, 1.0), 0.0, 1.0)) * 0.72)
         * (1.0 + (sn - 0.47) * 2.6);
       vec3 cSkirt = u_skirtCol.rgb * (0.8 + 0.35 * kn) * 0.65;
-      vec3 cFb = mix(vec3(0.30, 0.13, 0.06), vec3(0.10, 0.07, 0.05), clamp(u_fbShape.w, 0.0, 1.0));
+      vec3 cFb = u_fbNuclear > 0.5
+        ? mix(vec3(0.12, 0.10, 0.08), vec3(0.05, 0.045, 0.04),
+          max(clamp(u_fbShape.w, 0.0, 1.0), fireballSoot))
+        : mix(vec3(0.30, 0.13, 0.06), vec3(0.10, 0.07, 0.05), clamp(u_fbShape.w, 0.0, 1.0));
       vec3 cDome = (u_domeCol.x >= 0.0 ? u_domeCol.rgb : u_groundCol * vec3(0.62, 0.58, 0.52))
         * (1.0 - 0.6 * dcrack);
       // кольца и ледяные линзы — почти белый рассеиватель, как в источнике
@@ -1453,18 +1486,43 @@ void main() {
       }
 
       if (fbo > 0.0) {
-        float cellLo = u_fbLook.x < 3500.0 ? 0.92 : 0.86;
-        float cellHi = u_fbLook.x < 3500.0 ? 1.05 : 1.08;
-        float tloc = u_fbLook.x * mix(cellLo, cellHi, smoothstep(0.15, 0.85, blotch))
-          * mix(1.08, 0.86, smoothstep(0.4, 1.0, lq));
-        vec3 bc = blackbody(tloc);
-        bc = mix(bc, pow(bc, vec3(1.7)), 0.2);
+        float lum;
+        vec3 bc;
+        if (u_fbNuclear > 0.5) {
+          // Source vol_march.comp: cell temperature, view-angle limb falloff,
+          // soot-lane cooling and radiance suppression stay independent controls.
+          float viewMu = clamp(dot(rd, L), 0.0, 1.0);
+          float cellLo = u_fbLook.x < 3500.0 ? 0.92 : 0.86;
+          float cellHi = u_fbLook.x < 3500.0 ? 1.05 : 1.08;
+          float tloc = u_fbLook.x * mix(cellLo, cellHi, smoothstep(0.15, 0.85, fireballCells))
+            * mix(0.84, 1.06, sqrt(viewMu));
+          tloc *= (1.0 - 0.25 * fireballSoot) * mix(1.0, 0.9, smoothstep(0.85, 1.3, lq));
+          float colorTemp = min(tloc * (1.0 + 0.5 * fireballMottle), 6500.0);
+          bc = blackbody(colorTemp);
+          bc = mix(bc, pow(bc, vec3(1.7)), 0.2);
+          lum = bbLum(tloc) * u_fbLook.y;
+          lum /= 1.0 + lum * u_exposure / max(u_fbKnee, 1e-4);
+          lum *= max(1.0 + mix(0.3, 1.0, clamp(u_fbTminWeight, 0.0, 1.0)) * fireballMottle, 0.0);
+          float flow = 1.0 - clamp(u_fbShape.y, 0.0, 1.0);
+          float chalk = smoothstep(0.22, 0.76, fireballCells);
+          float ember = (0.28 + 0.86 * chalk) * (0.54 + 0.50 * sqrt(viewMu));
+          float crack = 1.0 - smoothstep(0.17, 0.48, fireballCells);
+          lum *= (1.0 - 0.8 * fireballSoot) * mix(1.0, ember, flow);
+          bc *= mix(vec3(1.0), vec3(1.0, 0.51, 0.23), flow * crack);
+        } else {
+          // Preserve the existing HE / thermobaric display path.
+          float cellLo = u_fbLook.x < 3500.0 ? 0.92 : 0.86;
+          float cellHi = u_fbLook.x < 3500.0 ? 1.05 : 1.08;
+          float tloc = u_fbLook.x * mix(cellLo, cellHi, smoothstep(0.15, 0.85, blotch))
+            * mix(1.08, 0.86, smoothstep(0.4, 1.0, lq));
+          bc = blackbody(tloc);
+          bc = mix(bc, pow(bc, vec3(1.7)), 0.2);
+          lum = bbLum(tloc) * u_fbLook.y;
+          lum /= 1.0 + lum * u_exposure / max(u_fbKnee, 1e-4);
+          lum *= max(1.0 + mix(0.3, 1.0, clamp(u_fbTminWeight, 0.0, 1.0)) * fireballMottle, 0.0);
+          lum *= 1.0 - clamp(u_fbShape.w, 0.0, 1.0) * smoothstep(0.35, 0.7, blotch) * 0.85;
+        }
         bc += u_fbTint.rgb * u_fbTint.w * 0.6;
-        float lum = bbLum(tloc) * u_fbLook.y;
-        // Source vol_light.glh::fb_knee: 10 before t_min, 4 at the thermal minimum.
-        lum /= 1.0 + lum * u_exposure / max(u_fbKnee, 1e-4);
-        lum *= max(1.0 + mix(0.3, 1.0, clamp(u_fbTminWeight, 0.0, 1.0)) * fireballMottle, 0.0);
-        lum *= 1.0 - clamp(u_fbShape.w, 0.0, 1.0) * smoothstep(0.35, 0.7, blotch) * 0.85;
         emit += bc * lum * (fbo * kf) / max(wsum, 1e-9);
       }
       if (dh > 0.0 && u_headHeat.y > 0.0) {
@@ -1642,7 +1700,7 @@ export function createNuclearVolumetrics({
     u_exposure: 1,
     u_fb: new Cesium.Cartesian4(), u_fbLook: new Cesium.Cartesian4(),
     u_fbShape: new Cesium.Cartesian4(), u_fbTint: new Cesium.Cartesian4(), u_fbCut: -1e9,
-    u_fbRoughness: 0, u_fbKnee: 10, u_fbTminWeight: 0,
+    u_fbRoughness: 0, u_fbKnee: 10, u_fbTminWeight: 0, u_fbNuclear: 0,
     u_head: new Cesium.Cartesian4(), u_headShape: new Cesium.Cartesian4(),
     u_headColA: new Cesium.Cartesian4(), u_headColB: new Cesium.Cartesian4(),
     u_headHeat: new Cesium.Cartesian4(), u_headDetail: new Cesium.Cartesian4(), u_lobes: 0,
@@ -1843,6 +1901,7 @@ export function createNuclearVolumetrics({
     uniforms.u_fbRoughness = fb.roughness;
     uniforms.u_fbKnee = fb.displayKnee;
     uniforms.u_fbTminWeight = fb.thermalMinWeight;
+    uniforms.u_fbNuclear = fb.nuclear ? 1 : 0;
 
     const hd = st.head;
     uniforms.u_head.x = 0; uniforms.u_head.y = hd.y; uniforms.u_head.z = 0; uniforms.u_head.w = hd.density > 0.002 ? hd.r : 0;

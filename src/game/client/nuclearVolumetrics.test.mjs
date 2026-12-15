@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import profiles from '../data/source-bomb-profiles.json' with { type: 'json' };
 import {
   blastShapeAt, fireballDisplayKneeAt, fireballRoughnessAt, fireballThermalMinimumWeightAt,
@@ -8,6 +9,7 @@ import {
 import { radiusForPressurePsi, shockRadiusM, zonesForBomb } from './nuclearBlastModel.js';
 
 const probe = (bomb, s) => blastShapeAt(bomb, zonesForBomb(bomb, bomb.yield_kt), bomb.yield_kt, s);
+const shaderSource = readFileSync(new URL('./nuclearVolumetrics.js', import.meta.url), 'utf8');
 
 test('keyAt holds the first and last key instead of extrapolating', () => {
   const keys = [[10, 100], [20, 400]];
@@ -58,6 +60,22 @@ test('fireball mottle, surface roughness and thermal-minimum knee follow separat
   assert.equal(gone.fireball.mottle, 0);
   assert.equal(early.fireball.roughness, 0);
   assert.equal(early.fireball.thermalMinWeight, 1);
+});
+
+test('nuclear convective cells and soot lanes are isolated from the HE fireball path', () => {
+  const nuclearBomb = profiles.bombs.find((b) => b.id === 'rds37');
+  const thermobaricBomb = profiles.bombs.find((b) => b.id === 'moab');
+  const nuclearState = probe(nuclearBomb, 20);
+  const thermobaricState = probe(thermobaricBomb, 20);
+
+  assert.equal(nuclearState.fireball.nuclear, true);
+  assert.equal(thermobaricState.fireball.nuclear, false);
+  assert.match(shaderSource, /uniform float u_fbNuclear;/);
+  assert.match(shaderSource, /uniforms\.u_fbNuclear = fb\.nuclear \? 1 : 0;/);
+  assert.match(shaderSource, /cellsOut = clamp\(0\.5 \+ 0\.82 \* \(cellN - 0\.50\)/);
+  assert.match(shaderSource, /sootOut = skin \* \(1\.0 - smoothstep\(threshold - 0\.1, threshold \+ 0\.1, cn\)\);/);
+  assert.match(shaderSource, /if \(u_fbNuclear > 0\.5\) \{[\s\S]*?fireballSoot[\s\S]*?\} else \{[\s\S]*?Preserve the existing HE \/ thermobaric display path/);
+  assert.match(shaderSource, /lum \*= \(1\.0 - 0\.8 \* fireballSoot\)/);
 });
 
 test('source stem envelope follows the pinned Godot flare, waist, cone and tip', () => {
