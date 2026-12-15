@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import profiles from '../data/source-bomb-profiles.json' with { type: 'json' };
-import { blastShapeAt, keyAt, sourceStemEnvelopeAt, yieldScale } from './nuclearVolumetrics.js';
+import {
+  blastShapeAt, fireballRoughnessAt, fireballThermalMinimumWeightAt,
+  keyAt, sourceStemEnvelopeAt, yieldScale,
+} from './nuclearVolumetrics.js';
 import { radiusForPressurePsi, shockRadiusM, zonesForBomb } from './nuclearBlastModel.js';
 
 const probe = (bomb, s) => blastShapeAt(bomb, zonesForBomb(bomb, bomb.yield_kt), bomb.yield_kt, s);
@@ -13,6 +16,38 @@ test('keyAt holds the first and last key instead of extrapolating', () => {
   assert.ok(keyAt(keys, 15, 7) > 100 && keyAt(keys, 15, 7) < 400);
   assert.equal(keyAt(undefined, 15, 7), 7);
   assert.equal(keyAt([], 15, 7), 7);
+});
+
+test('fireball mottle, surface roughness and thermal-minimum knee follow separate source timelines', () => {
+  const bomb = profiles.bombs.find((b) => b.id === 'rds37');
+  const kt = bomb.yield_kt;
+  const t2 = 0.0417 * kt ** 0.44;
+  const tMin = 0.0035 * kt ** 0.4;
+
+  assert.equal(fireballRoughnessAt(bomb, kt, 3 * t2), 0, 'roughness starts at 3 t2');
+  assert.equal(fireballRoughnessAt(bomb, kt, 25 * t2), 1, 'roughness reaches one at 25 t2');
+  assert.ok(fireballRoughnessAt(bomb, kt, 14 * t2) > 0.4
+    && fireballRoughnessAt(bomb, kt, 14 * t2) < 0.6, 'roughness midpoint');
+
+  const custom = { ...bomb, profile: { ...bomb.profile, fb_rough_t2: [2, 10] } };
+  assert.equal(fireballRoughnessAt(custom, kt, 2 * t2), 0);
+  assert.equal(fireballRoughnessAt(custom, kt, 10 * t2), 1);
+
+  assert.equal(fireballThermalMinimumWeightAt(bomb, kt, 1.4 * tMin), 1);
+  assert.equal(fireballThermalMinimumWeightAt(bomb, kt, 2 * tMin), 0);
+  const kneeMid = fireballThermalMinimumWeightAt(bomb, kt, 1.7 * tMin);
+  assert.ok(kneeMid > 0.4 && kneeMid < 0.6, `thermal-minimum midpoint ${kneeMid}`);
+
+  const moab = profiles.bombs.find((b) => b.id === 'moab');
+  assert.equal(fireballRoughnessAt(moab, moab.yield_kt, 100), 0);
+  assert.equal(fireballThermalMinimumWeightAt(moab, moab.yield_kt, 0), 0);
+
+  const early = probe(bomb, 0);
+  const gone = probe(bomb, t2 * 2.5);
+  assert.equal(early.fireball.mottle, 1);
+  assert.equal(gone.fireball.mottle, 0);
+  assert.equal(early.fireball.roughness, 0);
+  assert.equal(early.fireball.thermalMinWeight, 1);
 });
 
 test('source stem envelope follows the pinned Godot flare, waist, cone and tip', () => {
