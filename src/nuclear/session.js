@@ -66,6 +66,7 @@ export function createGameSession({
     switch (message?.type) {
       case 'game:new': {
         stop();
+        civilians = [];
         const seed = Number.isInteger(message.seed) ? message.seed : now() % 2147483647;
         game = createGame({ seed });
         speed = clampSpeed(Number(message.speed ?? 1));
@@ -97,6 +98,7 @@ export function createGameSession({
       case 'game:stop': {
         stop();
         game = null;
+        civilians = [];
         send({ type: 'game:stopped' });
         return true;
       }
@@ -111,6 +113,9 @@ export function createGameSession({
     dispose: stop,
     get game() {
       return game;
+    },
+    get civilianCount() {
+      return civilians.length;
     },
   };
 }

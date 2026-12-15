@@ -62,3 +62,16 @@ test('civilian points from the live layer are sanitized and capped', () => {
   assert.deepEqual(sent.at(-1), { type: 'game:civilians:ok', count: 2 });
   assert.equal(session.handle({ type: 'game:unknown' }), false);
 });
+
+test('new games and stop clear civilian traffic from the previous session', () => {
+  const { session } = harness();
+  session.handle({ type: 'game:civilians', points: [[10, 20], [11, 21]] });
+  assert.equal(session.civilianCount, 2);
+  session.handle({ type: 'game:new', seed: 8 });
+  assert.equal(session.civilianCount, 0);
+  session.handle({ type: 'game:civilians', points: [[12, 22]] });
+  assert.equal(session.civilianCount, 1);
+  session.handle({ type: 'game:stop' });
+  assert.equal(session.civilianCount, 0);
+  session.dispose();
+});
