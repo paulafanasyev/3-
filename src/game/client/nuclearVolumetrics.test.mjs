@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import profiles from '../data/source-bomb-profiles.json' with { type: 'json' };
-import { blastShapeAt, keyAt, yieldScale } from './nuclearVolumetrics.js';
+import { blastShapeAt, keyAt, sourceStemEnvelopeAt, yieldScale } from './nuclearVolumetrics.js';
 import { radiusForPressurePsi, shockRadiusM, zonesForBomb } from './nuclearBlastModel.js';
 
 const probe = (bomb, s) => blastShapeAt(bomb, zonesForBomb(bomb, bomb.yield_kt), bomb.yield_kt, s);
@@ -13,6 +13,30 @@ test('keyAt holds the first and last key instead of extrapolating', () => {
   assert.ok(keyAt(keys, 15, 7) > 100 && keyAt(keys, 15, 7) < 400);
   assert.equal(keyAt(undefined, 15, 7), 7);
   assert.equal(keyAt([], 15, 7), 7);
+});
+
+test('source stem envelope follows the pinned Godot flare, waist, cone and tip', () => {
+  const base = sourceStemEnvelopeAt({ bottom: 0, top: 100, radius: 10, flare: 2, waist: 0.25, cone: 2, topFlare: 0.5, y: 0 });
+  const middle = sourceStemEnvelopeAt({ bottom: 0, top: 100, radius: 10, flare: 2, waist: 0.25, cone: 2, topFlare: 0.5, y: 50 });
+  const tip = sourceStemEnvelopeAt({ bottom: 0, top: 100, radius: 10, flare: 2, waist: 0.25, cone: 2, topFlare: 0.5, y: 100 });
+  assert.equal(base.radius, 20);
+  assert.equal(base.top, 140);
+  assert.ok(middle.radius < base.radius && middle.radius < tip.radius,
+    'the waist narrows below both the flared foot and the cone tip');
+  const expectedTip = 10 * (1 + Math.exp(-10)) * 3 * 1.5;
+  assert.ok(Math.abs(tip.radius - expectedTip) < 1e-9);
+  const straight = sourceStemEnvelopeAt({ bottom: 0, top: 100, radius: 10, flare: 1, cone: 0, y: 100 });
+  assert.equal(straight.top, 100);
+  assert.equal(straight.radius, 10);
+});
+
+test('column profiles pass their cone parameter to the Cesium volume', () => {
+  const tallboy = profiles.bombs.find((b) => b.id === 'tallboy');
+  const baker = profiles.bombs.find((b) => b.id === 'baker');
+  const ordinary = profiles.bombs.find((b) => b.id === 'rds37');
+  assert.equal(probe(tallboy, 8).stem.cone, tallboy.profile.col_cone);
+  assert.equal(probe(baker, 8).stem.cone, baker.profile.col_cone);
+  assert.equal(probe(ordinary, 8).stem.cone, 0);
 });
 
 test('yieldScale rescales a profile by the cube root of the yield ratio', () => {

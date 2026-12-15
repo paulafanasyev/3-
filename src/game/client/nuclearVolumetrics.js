@@ -63,6 +63,23 @@ export function yieldScale(profile = {}, yieldKt = 1000) {
   return clamp((Math.max(0.001, num(yieldKt, selfKt)) / selfKt) ** (1 / 3), 0.03, 30);
 }
 
+/**
+ * CPU mirror of the Atomic Bombs 3.4 stem envelope, pinned at
+ * Cryptopiy/Claude-Opus-5.5-Atomic-Bombs@7608d572675e5914dabf0e80f65ffc2593d24f78.
+ */
+export function sourceStemEnvelopeAt({ bottom = 0, top = 0, radius = 0, flare = 2, waist = 0.25, cone = 0, topFlare = 0, y = bottom } = {}) {
+  const span = Math.max(num(top, 0) - num(bottom, 0), 1);
+  const h01 = clamp((num(y, bottom) - num(bottom, 0)) / span, 0, 1);
+  let r = Math.max(0, num(radius, 0)) * (1 + (num(flare, 2) - 1) * Math.exp(-h01 * 10));
+  r *= 1 - num(waist, 0.25) * Math.sin(h01 * Math.PI) * 0.5;
+  const coneAmount = Math.max(0, num(cone, 0));
+  r *= 1 + coneAmount * h01;
+  const x = clamp((h01 - 0.65) / 0.35, 0, 1);
+  const eased = x * x * (3 - 2 * x);
+  r *= 1 + Math.max(0, num(topFlare, 0)) * eased * eased;
+  return { normalizedHeight: h01, radius: r, top: coneAmount > 0 ? num(bottom, 0) + span * 1.4 : num(top, 0) };
+}
+
 const pulseShape = (tau) => (tau <= 0 ? 0 : (15 / 7) * tau * tau / (1 + (8 / 7) * tau ** 3.75));
 
 /**
@@ -376,6 +393,9 @@ export function blastShapeAt(profile = {}, zones = {}, yieldKt = 1000, s = 0) {
   // дальнего края (он и рассыпался на отдельные шары); слишком тесная — режет облако.
   const cellH = 0.35 * halfH + 0.08 * capR;
   const ampH = Math.min(num(art.head_noise_amp, 0.16) * Math.min(capR, halfH * 1.8), halfH * 0.60, cellH * 0.85);
+  const stemCone = column ? Math.max(0, num(art.col_cone, 0)) : 0;
+  const stemTopLimit = stemCone > 0 ? stemTop * 1.4 : stemTop;
+  const stemMaxRadius = stemNow * Math.max(num(art.stem_flare, 1.35), (1 + stemCone) * (1 + Math.max(0, num(art.stem_top_flare, 0.5))));
   const ampS = stemRadius * 0.6;
   const ampK = surgeH * 1.05;
   const driftM = Math.hypot(num(wind[0], 2), num(wind[1], -1)) * s * 1.5;
@@ -387,7 +407,7 @@ export function blastShapeAt(profile = {}, zones = {}, yieldKt = 1000, s = 0) {
     ...rings.map((rg) => (rg.op > 0 ? rg.r : 0)));
   const liveTop = Math.max(
     headDens > 0.05 ? headY + halfH + ampH : 0,
-    stemDens > 0.05 ? stemTop + ampS : 0,
+    stemDens > 0.05 ? stemTopLimit + ampS : 0,
     fbOpacity > 0.05 ? fbY + fbR : 0,
     surgeDens > 0.05 ? surgeH + ampK : 0,
     extrasTop,
@@ -395,7 +415,7 @@ export function blastShapeAt(profile = {}, zones = {}, yieldKt = 1000, s = 0) {
   );
   const liveWide = Math.max(
     headDens > 0.05 ? capR + ampH : 0,
-    stemDens > 0.05 ? stemNow * 1.6 + ampS : 0,
+    stemDens > 0.05 ? stemMaxRadius + ampS : 0,
     fbOpacity > 0.05 ? fbR : 0,
     surgeDens > 0.05 ? surgeR + ampK : 0,
     extrasWide,
@@ -443,7 +463,7 @@ export function blastShapeAt(profile = {}, zones = {}, yieldKt = 1000, s = 0) {
       hollow: clamp01(num(art.stem_hollow, 0.5)), rise: 1.2,
       col: rgb(art.stem_color, [0.30, 0.24, 0.18]), stretch: num(art.stem_stretch, 1.1),
       wobble: num(art.stem_wobble, 0.28), twist: num(art.stem_twist, 0),
-      topFlare: num(art.stem_top_flare, 0.5),
+      topFlare: num(art.stem_top_flare, 0.5), cone: stemCone,
     },
     skirt: {
       // У ядерного взрыва юбка — сплошной низкий холм под ножкой, а не кольцо:
@@ -537,6 +557,7 @@ uniform vec4 u_stemCol;
 uniform float u_stemWobble;
 uniform float u_stemTwist;
 uniform float u_stemTopFlare;
+uniform float u_stemCone;
 uniform vec4 u_skirt;
 uniform vec4 u_skirtCol;
 uniform float u_skirtFront;
@@ -682,20 +703,21 @@ float sdfHead(vec3 p) {
 }
 float stemRadiusAt(float y) {
   float h01 = clamp((y - u_stem.x) / max(u_stem.y - u_stem.x, 1.0), 0.0, 1.0);
-  // Ножка не цилиндр: у земли раструб, в середине — талия, под шляпой она
-  // расходится в шею и затягивается в голову. Именно ровная колонна с ровно
-  // срезанным верхом и давала «гвоздь» вместо гриба.
-  float r = u_stem.z * (1.0 + (u_stemShape.x - 1.0) * exp(-h01 * 3.0));
-  r *= 1.0 - u_stemShape.y * sin(min(h01 * 1.1, 0.94) * 3.14159) * 0.5;
-  float neck = smoothstep(0.62, 1.0, h01);
-  r *= 1.0 + (0.55 + u_stemTopFlare) * neck * neck;
+  // Direct port of stem_radius_at() in the pinned source shader.
+  float r = u_stem.z * (1.0 + (u_stemShape.x - 1.0) * exp(-h01 * 10.0));
+  r *= 1.0 - u_stemShape.y * sin(h01 * 3.14159265) * 0.5;
+  r *= 1.0 + u_stemCone * h01;
+  r *= 1.0 + u_stemTopFlare * pow(smoothstep(0.65, 1.0, h01), 2.0);
   return r;
+}
+float stemTopLimit() {
+  return u_stemCone > 0.0 ? u_stem.x + (u_stem.y - u_stem.x) * 1.4 : u_stem.y;
 }
 float sdfStem(vec3 p) {
   if (u_stem.z <= 0.0 || u_stem.w <= 0.0) return 1e9;
   float r = stemRadiusAt(p.y);
   float d = length(p.xz) - r;
-  float dv = max(u_stem.x - p.y, p.y - u_stem.y);
+  float dv = max(u_stem.x - p.y, p.y - stemTopLimit());
   return max(d, dv);
 }
 float sdfSkirt(vec3 p) {
@@ -749,7 +771,7 @@ float cheapDensity(vec3 p) {
   // Мягкая верхняя граница столба как у источника: аналитическая плоскость
   // вершины иначе отбрасывает на поднимающуюся голову ножом резаную полосу.
   if (u_stem.z > 0.0) {
-    float stopC = u_stem.y;
+    float stopC = stemTopLimit();
     d += clamp(-sdfStem(p) / u_stem.z, 0.0, 1.0) * u_stem.w
       * smoothstep(stopC, stopC - 0.35 * (stopC - u_stem.x), p.y);
   }
@@ -888,7 +910,8 @@ float stemDensity(vec3 p, float baseIn, out float nOut) {
   float coreIn = clamp(-base / max(r, 1.0), 0.0, 1.0);
   float lowK = smoothstep(u_stem.y * 0.45, 0.0, p.y);
   dens *= 1.0 - u_stemShape.z * coreIn * coreIn * (0.3 + 0.7 * lowK);
-  dens *= smoothstep(u_stem.y + r * 0.5, u_stem.y - r * 3.0 * (0.5 + 0.8 * lf), p.y);
+  float topLimit = stemTopLimit();
+  dens *= smoothstep(topLimit + r * 0.5, topLimit - r * 3.0 * (0.5 + 0.8 * lf), p.y);
   return dens * u_stem.w * env;
 }
 float stemDensity(vec3 p, out float nOut) {
@@ -1559,7 +1582,7 @@ export function createNuclearVolumetrics({
     u_headHeat: new Cesium.Cartesian4(), u_headDetail: new Cesium.Cartesian4(), u_lobes: 0,
     u_headRamp: 1,
     u_stem: new Cesium.Cartesian4(), u_stemShape: new Cesium.Cartesian4(), u_stemCol: new Cesium.Cartesian4(),
-    u_stemWobble: 0, u_stemTwist: 0, u_stemTopFlare: 0,
+    u_stemWobble: 0, u_stemTwist: 0, u_stemTopFlare: 0, u_stemCone: 0,
     u_skirt: new Cesium.Cartesian4(), u_skirtCol: new Cesium.Cartesian4(), u_skirtFront: 0,
     u_ring0: new Cesium.Cartesian4(), u_ring1: new Cesium.Cartesian4(),
     u_ring2: new Cesium.Cartesian4(), u_ring3: new Cesium.Cartesian4(),
@@ -1767,6 +1790,7 @@ export function createNuclearVolumetrics({
     uniforms.u_stemShape.x = sm.flare; uniforms.u_stemShape.y = sm.waist; uniforms.u_stemShape.z = sm.hollow; uniforms.u_stemShape.w = sm.rise;
     uniforms.u_stemCol.x = sm.col[0]; uniforms.u_stemCol.y = sm.col[1]; uniforms.u_stemCol.z = sm.col[2]; uniforms.u_stemCol.w = sm.stretch;
     uniforms.u_stemWobble = sm.wobble; uniforms.u_stemTwist = sm.twist; uniforms.u_stemTopFlare = sm.topFlare;
+    uniforms.u_stemCone = sm.cone;
 
     const sk = st.skirt;
     uniforms.u_skirt.x = sk.r; uniforms.u_skirt.y = sk.h; uniforms.u_skirt.z = sk.density; uniforms.u_skirt.w = sk.inner;
