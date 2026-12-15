@@ -161,6 +161,13 @@ export function fireballThermalMinimumWeightAt(profile = {}, yieldKt = 1000, sec
   return 1 - smoothstep(1.4 * tMin, 2.0 * tMin, Math.max(0, num(seconds, 0)));
 }
 
+/** Source vol_light.glh::fb_knee: HE = 6; nuclear = 10 down to 4 at t_min. */
+export function fireballDisplayKneeAt(profile = {}, yieldKt = 1000, seconds = 0) {
+  const type = String(profile.burst_type ?? 'NUCLEAR_AIR');
+  if (!type.startsWith('NUCLEAR_')) return 6;
+  return lerp(10, 4, fireballThermalMinimumWeightAt(profile, yieldKt, seconds));
+}
+
 /**
  * Состояние облака в расчётный момент s (секунды модельного времени).
  * @param {object} profile профиль бомбы из source-bomb-profiles.json (может быть {})
@@ -465,6 +472,7 @@ export function blastShapeAt(profile = {}, zones = {}, yieldKt = 1000, s = 0) {
       mottle: nuclear ? clamp01(1 - s / Math.max(t2 * num(art.mottle_t2, 2.5), 1e-4)) : 0,
       roughness: fireballRoughnessAt(profile, kt, s),
       thermalMinWeight: fireballThermalMinimumWeightAt(profile, kt, s),
+      displayKnee: fireballDisplayKneeAt(profile, kt, s),
       noise: num(art.fireball_noise, 0.14),
       noiseScale: num(art.fireball_noise_scale, 10),
       // Источник (explosion_profile.gd): emis = emission_scale(1600) * fireball_brightness.
@@ -578,7 +586,7 @@ uniform vec4 u_fbShape;
 uniform vec4 u_fbTint;
 uniform float u_fbCut;
 uniform float u_fbRoughness;
-uniform float u_fbTminWeight;
+uniform float u_fbKnee;
 uniform vec4 u_head;
 uniform vec4 u_headShape;
 uniform vec4 u_headColA;
@@ -1453,9 +1461,8 @@ void main() {
         bc += u_fbTint.rgb * u_fbTint.w * 0.6;
         float lum = bbLum(tloc) * u_fbLook.y;
         // Source vol_light.glh::fb_knee: 10 before t_min, 4 at the thermal minimum.
-        float fireballKnee = mix(10.0, 4.0, clamp(u_fbTminWeight, 0.0, 1.0));
-        lum /= 1.0 + lum * u_exposure / max(fireballKnee, 1e-4);
-        lum *= max(1.0 + mix(0.3, 1.0, clamp(u_fbTminWeight, 0.0, 1.0)) * fireballMottle, 0.0);
+        lum /= 1.0 + lum * u_exposure / max(u_fbKnee, 1e-4);
+        lum *= max(1.0 + mix(0.3, 1.0, smoothstep(10.0, 4.0, u_fbKnee)) * fireballMottle, 0.0);
         lum *= 1.0 - clamp(u_fbShape.w, 0.0, 1.0) * smoothstep(0.35, 0.7, blotch) * 0.85;
         emit += bc * lum * (fbo * kf) / max(wsum, 1e-9);
       }
@@ -1634,7 +1641,7 @@ export function createNuclearVolumetrics({
     u_exposure: 1,
     u_fb: new Cesium.Cartesian4(), u_fbLook: new Cesium.Cartesian4(),
     u_fbShape: new Cesium.Cartesian4(), u_fbTint: new Cesium.Cartesian4(), u_fbCut: -1e9,
-    u_fbRoughness: 0, u_fbTminWeight: 0,
+    u_fbRoughness: 0, u_fbKnee: 10,
     u_head: new Cesium.Cartesian4(), u_headShape: new Cesium.Cartesian4(),
     u_headColA: new Cesium.Cartesian4(), u_headColB: new Cesium.Cartesian4(),
     u_headHeat: new Cesium.Cartesian4(), u_headDetail: new Cesium.Cartesian4(), u_lobes: 0,
@@ -1833,7 +1840,7 @@ export function createNuclearVolumetrics({
     uniforms.u_fbTint.x = fb.tint[0]; uniforms.u_fbTint.y = fb.tint[1]; uniforms.u_fbTint.z = fb.tint[2]; uniforms.u_fbTint.w = fb.tintStrength;
     uniforms.u_fbCut = fb.cut;
     uniforms.u_fbRoughness = fb.roughness;
-    uniforms.u_fbTminWeight = fb.thermalMinWeight;
+    uniforms.u_fbKnee = fb.displayKnee;
 
     const hd = st.head;
     uniforms.u_head.x = 0; uniforms.u_head.y = hd.y; uniforms.u_head.z = 0; uniforms.u_head.w = hd.density > 0.002 ? hd.r : 0;

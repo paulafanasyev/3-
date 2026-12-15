@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import profiles from '../data/source-bomb-profiles.json' with { type: 'json' };
 import {
-  blastShapeAt, fireballRoughnessAt, fireballThermalMinimumWeightAt,
+  blastShapeAt, fireballDisplayKneeAt, fireballRoughnessAt, fireballThermalMinimumWeightAt,
   keyAt, sourceStemEnvelopeAt, yieldScale,
 } from './nuclearVolumetrics.js';
 import { radiusForPressurePsi, shockRadiusM, zonesForBomb } from './nuclearBlastModel.js';
@@ -41,6 +41,10 @@ test('fireball mottle, surface roughness and thermal-minimum knee follow separat
   const moab = profiles.bombs.find((b) => b.id === 'moab');
   assert.equal(fireballRoughnessAt(moab, moab.yield_kt, 100), 0);
   assert.equal(fireballThermalMinimumWeightAt(moab, moab.yield_kt, 0), 0);
+  assert.equal(fireballDisplayKneeAt(moab, moab.yield_kt, 0), 6,
+    'HE/thermobaric source knee remains independent of the nuclear thermal minimum');
+  assert.equal(fireballDisplayKneeAt(bomb, kt, 0), 10);
+  assert.equal(fireballDisplayKneeAt(bomb, kt, 1.4 * tMin), 4);
 
   const early = probe(bomb, 0);
   const gone = probe(bomb, t2 * 2.5);
