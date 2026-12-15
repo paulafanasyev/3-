@@ -563,7 +563,7 @@ export function blastShapeAt(profile = {}, zones = {}, yieldKt = 1000, s = 0) {
   };
 }
 
-const FS = /* glsl */ `
+export const FS = /* glsl */ `
 uniform sampler2D colorTexture;
 uniform sampler2D depthTexture;
 in vec2 v_textureCoordinates;

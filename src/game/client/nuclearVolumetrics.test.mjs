@@ -1,15 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import profiles from '../data/source-bomb-profiles.json' with { type: 'json' };
 import {
-  blastShapeAt, fireballDisplayKneeAt, fireballRoughnessAt, fireballThermalMinimumWeightAt,
+  FS as shaderSource, blastShapeAt, fireballDisplayKneeAt, fireballRoughnessAt, fireballThermalMinimumWeightAt,
   keyAt, sourceStemEnvelopeAt, yieldScale,
 } from './nuclearVolumetrics.js';
 import { radiusForPressurePsi, shockRadiusM, zonesForBomb } from './nuclearBlastModel.js';
 
 const probe = (bomb, s) => blastShapeAt(bomb, zonesForBomb(bomb, bomb.yield_kt), bomb.yield_kt, s);
-const shaderSource = readFileSync(new URL('./nuclearVolumetrics.js', import.meta.url), 'utf8');
 
 test('keyAt holds the first and last key instead of extrapolating', () => {
   const keys = [[10, 100], [20, 400]];
