@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import profiles from '../data/source-bomb-profiles.json' with { type: 'json' };
 import {
-  FS as shaderSource, blastShapeAt, fireballDisplayKneeAt, fireballRoughnessAt, fireballThermalMinimumWeightAt,
+  FS as shaderSource, blastShapeAt, fireballDisplayKneeAt, fireballNuclearUniformValue,
+  fireballRoughnessAt, fireballThermalMinimumWeightAt,
   keyAt, sourceStemEnvelopeAt, yieldScale,
 } from './nuclearVolumetrics.js';
 import { radiusForPressurePsi, shockRadiusM, zonesForBomb } from './nuclearBlastModel.js';
@@ -68,8 +69,9 @@ test('nuclear convective cells and soot lanes are isolated from the HE fireball 
 
   assert.equal(nuclearState.fireball.nuclear, true);
   assert.equal(thermobaricState.fireball.nuclear, false);
+  assert.equal(fireballNuclearUniformValue(nuclearState.fireball), 1);
+  assert.equal(fireballNuclearUniformValue(thermobaricState.fireball), 0);
   assert.match(shaderSource, /uniform float u_fbNuclear;/);
-  assert.match(shaderSource, /uniforms\.u_fbNuclear = fb\.nuclear \? 1 : 0;/);
   assert.match(shaderSource, /cellsOut = clamp\(0\.5 \+ 0\.82 \* \(cellN - 0\.50\)/);
   assert.match(shaderSource, /sootOut = skin \* \(1\.0 - smoothstep\(threshold - 0\.1, threshold \+ 0\.1, cn\)\);/);
   assert.match(shaderSource, /if \(u_fbNuclear > 0\.5\) \{[\s\S]*?fireballSoot[\s\S]*?\} else \{[\s\S]*?Preserve the existing HE \/ thermobaric display path/);

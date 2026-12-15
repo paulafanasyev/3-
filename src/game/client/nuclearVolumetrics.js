@@ -161,6 +161,11 @@ export function fireballThermalMinimumWeightAt(profile = {}, yieldKt = 1000, sec
   return 1 - smoothstep(1.4 * tMin, 2.0 * tMin, Math.max(0, num(seconds, 0)));
 }
 
+/** Numeric bridge for the u_fbNuclear shader uniform. */
+export function fireballNuclearUniformValue(fireball = {}) {
+  return fireball.nuclear === true ? 1 : 0;
+}
+
 /** Source vol_light.glh::fb_knee: HE = 6; nuclear = 10 down to 4 at t_min. */
 export function fireballDisplayKneeAt(profile = {}, yieldKt = 1000, seconds = 0) {
   const type = String(profile.burst_type ?? 'NUCLEAR_AIR');
@@ -1901,7 +1906,7 @@ export function createNuclearVolumetrics({
     uniforms.u_fbRoughness = fb.roughness;
     uniforms.u_fbKnee = fb.displayKnee;
     uniforms.u_fbTminWeight = fb.thermalMinWeight;
-    uniforms.u_fbNuclear = fb.nuclear ? 1 : 0;
+    uniforms.u_fbNuclear = fireballNuclearUniformValue(fb);
 
     const hd = st.head;
     uniforms.u_head.x = 0; uniforms.u_head.y = hd.y; uniforms.u_head.z = 0; uniforms.u_head.w = hd.density > 0.002 ? hd.r : 0;
