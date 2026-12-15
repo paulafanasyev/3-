@@ -43,8 +43,14 @@ test('fireball mottle, surface roughness and thermal-minimum knee follow separat
   assert.equal(fireballThermalMinimumWeightAt(moab, moab.yield_kt, 0), 0);
   assert.equal(fireballDisplayKneeAt(moab, moab.yield_kt, 0), 6,
     'HE/thermobaric source knee remains independent of the nuclear thermal minimum');
-  assert.equal(fireballDisplayKneeAt(bomb, kt, 0), 10);
+  assert.equal(fireballDisplayKneeAt(bomb, kt, 0), 4,
+    'the source thermal-minimum window begins with the compressed display knee');
   assert.equal(fireballDisplayKneeAt(bomb, kt, 1.4 * tMin), 4);
+  const displayKneeMid = fireballDisplayKneeAt(bomb, kt, 1.7 * tMin);
+  assert.ok(displayKneeMid > 6.9 && displayKneeMid < 7.1,
+    `display-knee midpoint ${displayKneeMid}`);
+  assert.equal(fireballDisplayKneeAt(bomb, kt, 2 * tMin), 10,
+    'the display knee returns to the near-white value after the thermal-minimum window');
 
   const early = probe(bomb, 0);
   const gone = probe(bomb, t2 * 2.5);
