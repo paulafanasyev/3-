@@ -3,7 +3,7 @@
 ## Atomic Bombs 3.4 — primary source for the nuclear-range rebuild
 
 - Repository: https://github.com/Cryptopiy/Claude-Opus-5.5-Atomic-Bombs
-- Audited upstream revision: `7608d572675e5914dabf0e80f65ffc2593d24f78` (upstream `main`, 2026-12-14).
+- Audited upstream revision: `7608d572675e5914dabf0e80f65ffc2593d24f78` (upstream `main`, last revalidated 2026-12-16 Asia/Bangkok).
 - Source inventory: 2,470 Git tree entries; 254 selected code/data/documentation files in the nuclear-range, city, effects, physics, audio and shader areas.
 - Source project: `games/atomic-bombs/`, Godot 4.7.2.
 - Code licence: MIT, upstream `LICENSE` (blob `3ce8fc59b0bf5f80b816896bbeebe35d646a9b94`). Retain copyright and licence notices in substantial code ports.
@@ -61,3 +61,17 @@ Dataset: `src/data/local_data/natural_earth/populated_places.json`
 Upstream source: Natural Earth 10m populated places, pinned commit `ca96624a56bd078437bca8184e78163e5039ad19`.
 
 The 7,342-place catalogue is included at `src/game/data/populated_places.json` for offline city search. Natural Earth data is public domain; provenance, source URL and SHA-256 are preserved in the JSON `meta` header. The search uses city names and coordinates from this dataset and does not call a geocoding service.
+
+
+## Atomic Bombs 3.4 — Stage 2 runtime timeline port
+
+- Kupol path: `src/game/client/atomicBombsTimeline.js` and its unit tests `src/game/client/atomicBombsTimeline.test.mjs`.
+- Exact upstream source path: `games/atomic-bombs/scripts/fx/explosion_profile.gd`.
+- Upstream source commit: `7608d572675e5914dabf0e80f65ffc2593d24f78` (upstream `main`, revalidated 2026-12-16 Asia/Bangkok).
+- Upstream source blob SHA: `5e1bd7f8aeac020bbc2c73c3ae8261a76493efe7`.
+- Licence: MIT; upstream `LICENSE` blob `3ce8fc59b0bf5f80b816896bbeebe35d646a9b94`. Copyright notice retained in the Kupol module header: **Copyright (c) 2026 Cryptopiy**.
+- Attribution: **Cryptopiy (github.com/Cryptopiy)**; source URL: https://github.com/Cryptopiy/Claude-Opus-5.5-Atomic-Bombs/blob/7608d572675e5914dabf0e80f65ffc2593d24f78/games/atomic-bombs/scripts/fx/explosion_profile.gd
+- Adaptation: independent JavaScript implementation of the absolute scene-time/keyframe sampling contract. No GDScript copied verbatim, no Godot runtime or scene included.
+- Integrated material: code only; no non-code assets or third-party libraries imported.
+- Integration status: standalone runtime contract and unit tests added; Cesium/UI integration **NOT PROVEN** pending later stages.
+- Scope: normalized presentation-only channels in `[0,1]`. No yield, blast/thermal physics, pressure, radius, damage, targeting, placement or weapon-design data.
