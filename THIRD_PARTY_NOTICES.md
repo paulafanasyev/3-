@@ -75,3 +75,19 @@ The 7,342-place catalogue is included at `src/game/data/populated_places.json` f
 - Integrated material: code only; no non-code assets or third-party libraries imported.
 - Integration status: standalone runtime contract and unit tests added; Cesium/UI integration **NOT PROVEN** pending later stages.
 - Scope: normalized presentation-only channels in `[0,1]`. No yield, blast/thermal physics, pressure, radius, damage, targeting, placement or weapon-design data.
+
+
+## Atomic Bombs 3.4 — Stage 3 deterministic playback controller
+
+- Kupol files: `src/game/client/atomicBombsPlayback.js` and `src/game/client/atomicBombsPlayback.test.mjs`.
+- Pinned upstream repository and source commit: https://github.com/Cryptopiy/Claude-Opus-5.5-Atomic-Bombs/commit/7608d572675e5914dabf0e80f65ffc2593d24f78
+- Source branch: `main`; exact upstream commit SHA: `7608d572675e5914dabf0e80f65ffc2593d24f78`.
+- Adaptation references:
+  - `games/atomic-bombs/scripts/core/watch_clock.gd` — blob SHA `0450632f2c9d03260b537ea21667c1c5f490785e`.
+  - `games/atomic-bombs/scripts/core/main.gd` — blob SHA `f44a399f3ed87b2dbd4283b45aec4c2e732cbdb9`.
+- Licence: MIT, upstream `LICENSE` blob SHA `3ce8fc59b0bf5f80b816896bbeebe35d646a9b94`; copyright notice retained in the module header: **Copyright (c) 2026 Cryptopiy**.
+- Attribution: **Cryptopiy (github.com/Cryptopiy)**. Source links above resolve to the pinned revision.
+- Adaptation: pure JavaScript immutable state reducer for play/pause/replay, bounded seek, signed review rates, looping and Cinema mode. This re-expresses a presentation-clock contract; it does not copy GDScript verbatim, execute Godot, or import scenes, shaders, media or third-party dependencies.
+- Integrated material: code only. No upstream non-code assets imported.
+- Integration status: controller and unit tests committed; connection to the live Cesium scene, HUD controls and camera choreography remains **NOT PROVEN** pending the next integration stage.
+- Scope: visual scene time only. No physical outputs, damage, yield, pressure, target or placement data.
