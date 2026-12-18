@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createSessionRegistry, createSessionConnection } from './src/game/sessions.js';
+import { createGameSession as createNuclearGameSession } from './src/nuclear/session.js';
 
 // Партии переживают обрыв связи и перезагрузку страницы: 10 минут по токену (game:resume).
 const gameSessions = createSessionRegistry();
@@ -23,6 +24,7 @@ const dist = path.join(__dirname, 'dist');
 const indexHtml = path.join(dist, 'index.html');
 
 const WS_PATH = '/ws';
+const NUCLEAR_WS_PATH = '/ws/nuclear';
 const WS_MAX_PAYLOAD = 64 * 1024;
 const configuredMaxWsClients = Number(process.env.GEV_MAX_WS_CLIENTS || 128);
 const MAX_WS_CLIENTS = Number.isInteger(configuredMaxWsClients)
@@ -278,7 +280,7 @@ server.on('upgrade', (req, socket, head) => {
   } catch {
     return;
   }
-  if (pathname !== WS_PATH) return; // other upgrade handlers (API proxies) own it
+  if (pathname !== WS_PATH && pathname !== NUCLEAR_WS_PATH) return; // other upgrade handlers (API proxies) own it
 
   if (!originAllowed(req)) {
     socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
@@ -299,7 +301,7 @@ function send(socket, payload) {
   if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(payload));
 }
 
-wss.on('connection', (socket) => {
+wss.on('connection', (socket, req) => {
   socket.isAlive = true;
   socket.on('pong', () => {
     socket.isAlive = true;
@@ -310,13 +312,20 @@ wss.on('connection', (socket) => {
 
   send(socket, { type: 'runtime:ready', version: 1 });
 
-  // «Купол»: одна партия на соединение, вся логика на сервере (src/game/session.js).
-  const game = createSessionConnection({
+  // Nuclear Stage 2 is isolated from the existing Kupol game protocol at /ws.
+  const isNuclearConnection = new URL(req.url, 'http://localhost').pathname === NUCLEAR_WS_PATH;
+  const nuclearSession = isNuclearConnection
+    ? createNuclearGameSession({ send: (payload) => send(socket, payload) })
+    : null;
+  const game = nuclearSession ? null : createSessionConnection({
     socket,
     registry: gameSessions,
     onUnknown: () => send(socket, { type: 'error', code: 'UNKNOWN_GAME_MESSAGE' }),
   });
-  socket.on('close', () => game.close());
+  socket.on('close', () => {
+    if (nuclearSession) nuclearSession.dispose();
+    else game.close();
+  });
 
   let messageWindowStart = Date.now();
   let messageWindowCount = 0;
@@ -356,7 +365,16 @@ wss.on('connection', (socket) => {
     }
 
     if (message.type.startsWith('game:')) {
-      game.message(raw, false);
+      if (nuclearSession) {
+        try {
+          if (!nuclearSession.handle(message)) send(socket, { type: 'error', code: 'UNKNOWN_GAME_MESSAGE' });
+        } catch (error) {
+          console.warn('[nuclear-gods-eye] nuclear game session error:', error);
+          send(socket, { type: 'error', code: 'GAME_ERROR' });
+        }
+      } else {
+        game.message(raw, false);
+      }
       return;
     }
 

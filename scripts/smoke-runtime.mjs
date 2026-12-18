@@ -6,6 +6,7 @@ import WebSocket from 'ws';
 const PORT = process.env.SMOKE_PORT || '4199';
 const BASE = `http://127.0.0.1:${PORT}`;
 const WS_URL = `ws://127.0.0.1:${PORT}/ws`;
+const NUCLEAR_WS_URL = `ws://127.0.0.1:${PORT}/ws/nuclear`;
 
 const child = spawn(process.execPath, ['server.js'], {
   env: { ...process.env, PORT, HOST: '127.0.0.1', GEV_MAX_WS_CLIENTS: '2' },
@@ -138,6 +139,40 @@ await new Promise((resolve, reject) => {
   ws.on('error', (error) => { clearTimeout(timer); reject(error); });
 }).catch((error) => fail(error.message));
 pass('/ws: game:resume returns the same game after reconnect');
+
+await new Promise((resolve, reject) => {
+  const ws = new WebSocket(NUCLEAR_WS_URL);
+  const timer = setTimeout(() => {
+    ws.terminate();
+    reject(new Error('nuclear websocket game:new timeout'));
+  }, 10_000);
+  ws.on('message', (data) => {
+    const message = JSON.parse(data.toString());
+    if (message.type === 'runtime:ready') {
+      ws.send(JSON.stringify({ type: 'game:new', seed: 7 }));
+    } else if (message.type === 'game:state') {
+      const state = message.state;
+      if (state?.side !== 'blue' || state.defcon !== 5 || !Array.isArray(state.units) || state.units.length === 0) {
+        clearTimeout(timer);
+        ws.terminate();
+        reject(new Error(`nuclear websocket returned an invalid initial state: ${JSON.stringify(state)}`));
+        return;
+      }
+      clearTimeout(timer);
+      ws.once('close', resolve);
+      ws.close();
+    } else if (message.type === 'error') {
+      clearTimeout(timer);
+      ws.terminate();
+      reject(new Error(`nuclear websocket error: ${message.code}`));
+    }
+  });
+  ws.on('error', (error) => {
+    clearTimeout(timer);
+    reject(error);
+  });
+});
+pass('/ws/nuclear: game:new returns a DEFCON 5 state without replacing /ws');
 
 {
   const res = await fetch(`${BASE}/api/health`);

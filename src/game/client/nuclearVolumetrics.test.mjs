@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import profiles from '../data/source-bomb-profiles.json' with { type: 'json' };
-import { blastShapeAt, keyAt, yieldScale } from './nuclearVolumetrics.js';
+import {
+  FS as shaderSource, blastShapeAt, fireballDisplayKneeAt, fireballNuclearUniformValue,
+  fireballRoughnessAt, fireballThermalMinimumWeightAt,
+  keyAt, sourceStemEnvelopeAt, yieldScale,
+} from './nuclearVolumetrics.js';
 import { radiusForPressurePsi, shockRadiusM, zonesForBomb } from './nuclearBlastModel.js';
 
 const probe = (bomb, s) => blastShapeAt(bomb, zonesForBomb(bomb, bomb.yield_kt), bomb.yield_kt, s);
@@ -13,6 +17,89 @@ test('keyAt holds the first and last key instead of extrapolating', () => {
   assert.ok(keyAt(keys, 15, 7) > 100 && keyAt(keys, 15, 7) < 400);
   assert.equal(keyAt(undefined, 15, 7), 7);
   assert.equal(keyAt([], 15, 7), 7);
+});
+
+test('fireball mottle, surface roughness and thermal-minimum knee follow separate source timelines', () => {
+  const bomb = profiles.bombs.find((b) => b.id === 'rds37');
+  const kt = bomb.yield_kt;
+  const t2 = 0.0417 * kt ** 0.44;
+  const tMin = 0.0035 * kt ** 0.4;
+
+  assert.equal(fireballRoughnessAt(bomb, kt, 3 * t2), 0, 'roughness starts at 3 t2');
+  assert.equal(fireballRoughnessAt(bomb, kt, 25 * t2), 1, 'roughness reaches one at 25 t2');
+  assert.ok(fireballRoughnessAt(bomb, kt, 14 * t2) > 0.4
+    && fireballRoughnessAt(bomb, kt, 14 * t2) < 0.6, 'roughness midpoint');
+
+  const custom = { ...bomb, profile: { ...bomb.profile, fb_rough_t2: [2, 10] } };
+  assert.equal(fireballRoughnessAt(custom, kt, 2 * t2), 0);
+  assert.equal(fireballRoughnessAt(custom, kt, 10 * t2), 1);
+
+  assert.equal(fireballThermalMinimumWeightAt(bomb, kt, 1.4 * tMin), 1);
+  assert.equal(fireballThermalMinimumWeightAt(bomb, kt, 2 * tMin), 0);
+  const kneeMid = fireballThermalMinimumWeightAt(bomb, kt, 1.7 * tMin);
+  assert.ok(kneeMid > 0.4 && kneeMid < 0.6, `thermal-minimum midpoint ${kneeMid}`);
+
+  const moab = profiles.bombs.find((b) => b.id === 'moab');
+  assert.equal(fireballRoughnessAt(moab, moab.yield_kt, 100), 0);
+  assert.equal(fireballThermalMinimumWeightAt(moab, moab.yield_kt, 0), 0);
+  assert.equal(fireballDisplayKneeAt(moab, moab.yield_kt, 0), 6,
+    'HE/thermobaric source knee remains independent of the nuclear thermal minimum');
+  assert.equal(fireballDisplayKneeAt(bomb, kt, 0), 4,
+    'the source thermal-minimum window begins with the compressed display knee');
+  assert.equal(fireballDisplayKneeAt(bomb, kt, 1.4 * tMin), 4);
+  const displayKneeMid = fireballDisplayKneeAt(bomb, kt, 1.7 * tMin);
+  assert.ok(displayKneeMid > 6.9 && displayKneeMid < 7.1,
+    `display-knee midpoint ${displayKneeMid}`);
+  assert.equal(fireballDisplayKneeAt(bomb, kt, 2 * tMin), 10,
+    'the display knee returns to the near-white value after the thermal-minimum window');
+
+  const early = probe(bomb, 0);
+  const gone = probe(bomb, t2 * 2.5);
+  assert.equal(early.fireball.mottle, 1);
+  assert.equal(gone.fireball.mottle, 0);
+  assert.equal(early.fireball.roughness, 0);
+  assert.equal(early.fireball.thermalMinWeight, 1);
+});
+
+test('nuclear convective cells and soot lanes are isolated from the HE fireball path', () => {
+  const nuclearBomb = profiles.bombs.find((b) => b.id === 'rds37');
+  const thermobaricBomb = profiles.bombs.find((b) => b.id === 'moab');
+  const nuclearState = probe(nuclearBomb, 20);
+  const thermobaricState = probe(thermobaricBomb, 20);
+
+  assert.equal(nuclearState.fireball.nuclear, true);
+  assert.equal(thermobaricState.fireball.nuclear, false);
+  assert.equal(fireballNuclearUniformValue(nuclearState.fireball), 1);
+  assert.equal(fireballNuclearUniformValue(thermobaricState.fireball), 0);
+  assert.match(shaderSource, /uniform float u_fbNuclear;/);
+  assert.match(shaderSource, /cellsOut = clamp\(0\.5 \+ 0\.82 \* \(cellN - 0\.50\)/);
+  assert.match(shaderSource, /sootOut = skin \* \(1\.0 - smoothstep\(threshold - 0\.1, threshold \+ 0\.1, cn\)\);/);
+  assert.match(shaderSource, /if \(u_fbNuclear > 0\.5\) \{[\s\S]*?fireballSoot[\s\S]*?\} else \{[\s\S]*?Preserve the existing HE \/ thermobaric display path/);
+  assert.match(shaderSource, /lum \*= \(1\.0 - 0\.8 \* fireballSoot\)/);
+});
+
+test('source stem envelope follows the pinned Godot flare, waist, cone and tip', () => {
+  const base = sourceStemEnvelopeAt({ bottom: 0, top: 100, radius: 10, flare: 2, waist: 0.25, cone: 2, topFlare: 0.5, y: 0 });
+  const middle = sourceStemEnvelopeAt({ bottom: 0, top: 100, radius: 10, flare: 2, waist: 0.25, cone: 2, topFlare: 0.5, y: 50 });
+  const tip = sourceStemEnvelopeAt({ bottom: 0, top: 100, radius: 10, flare: 2, waist: 0.25, cone: 2, topFlare: 0.5, y: 100 });
+  assert.equal(base.radius, 20);
+  assert.equal(base.top, 140);
+  assert.ok(middle.radius < base.radius && middle.radius < tip.radius,
+    'the waist narrows below both the flared foot and the cone tip');
+  const expectedTip = 10 * (1 + Math.exp(-10)) * 3 * 1.5;
+  assert.ok(Math.abs(tip.radius - expectedTip) < 1e-9);
+  const straight = sourceStemEnvelopeAt({ bottom: 0, top: 100, radius: 10, flare: 1, cone: 0, y: 100 });
+  assert.equal(straight.top, 100);
+  assert.equal(straight.radius, 10);
+});
+
+test('column profiles pass their cone parameter to the Cesium volume', () => {
+  const tallboy = profiles.bombs.find((b) => b.id === 'tallboy');
+  const baker = profiles.bombs.find((b) => b.id === 'baker');
+  const ordinary = profiles.bombs.find((b) => b.id === 'rds37');
+  assert.equal(probe(tallboy, 8).stem.cone, tallboy.profile.col_cone);
+  assert.equal(probe(baker, 8).stem.cone, baker.profile.col_cone);
+  assert.equal(probe(ordinary, 8).stem.cone, 0);
 });
 
 test('yieldScale rescales a profile by the cube root of the yield ratio', () => {

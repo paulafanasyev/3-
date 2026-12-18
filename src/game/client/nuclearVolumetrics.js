@@ -63,6 +63,23 @@ export function yieldScale(profile = {}, yieldKt = 1000) {
   return clamp((Math.max(0.001, num(yieldKt, selfKt)) / selfKt) ** (1 / 3), 0.03, 30);
 }
 
+/**
+ * CPU mirror of the Atomic Bombs 3.4 stem envelope, pinned at
+ * Cryptopiy/Claude-Opus-5.5-Atomic-Bombs@7608d572675e5914dabf0e80f65ffc2593d24f78.
+ */
+export function sourceStemEnvelopeAt({ bottom = 0, top = 0, radius = 0, flare = 2, waist = 0.25, cone = 0, topFlare = 0, y = bottom } = {}) {
+  const span = Math.max(num(top, 0) - num(bottom, 0), 1);
+  const h01 = clamp((num(y, bottom) - num(bottom, 0)) / span, 0, 1);
+  let r = Math.max(0, num(radius, 0)) * (1 + (num(flare, 2) - 1) * Math.exp(-h01 * 10));
+  r *= 1 - num(waist, 0.25) * Math.sin(h01 * Math.PI) * 0.5;
+  const coneAmount = Math.max(0, num(cone, 0));
+  r *= 1 + coneAmount * h01;
+  const x = clamp((h01 - 0.65) / 0.35, 0, 1);
+  const eased = x * x * (3 - 2 * x);
+  r *= 1 + Math.max(0, num(topFlare, 0)) * eased * eased;
+  return { normalizedHeight: h01, radius: r, top: coneAmount > 0 ? num(bottom, 0) + span * 1.4 : num(top, 0) };
+}
+
 const pulseShape = (tau) => (tau <= 0 ? 0 : (15 / 7) * tau * tau / (1 + (8 / 7) * tau ** 3.75));
 
 /**
@@ -116,6 +133,47 @@ export function meterExposure({
 }
 
 /**
+ * Nuclear fireball roughness timeline from ExplosionProfile.fireball_roughness:
+ * fb_rough_t2 is expressed in units of the second-maximum time t2.
+ */
+export function fireballRoughnessAt(profile = {}, yieldKt = 1000, seconds = 0) {
+  const type = String(profile.burst_type ?? 'NUCLEAR_AIR');
+  if (!type.startsWith('NUCLEAR_')) return 0;
+  const art = profile.profile ?? profile ?? {};
+  const kt = Math.max(0.001, num(yieldKt, 1000));
+  const t2 = 0.0417 * kt ** 0.44;
+  const keys = Array.isArray(art.fb_rough_t2) && art.fb_rough_t2.length >= 2
+    ? art.fb_rough_t2 : [3, 25];
+  const start = Math.max(0, num(keys[0], 3)) * t2;
+  const end = Math.max(start + 1e-6, num(keys[1], 25) * t2);
+  return smoothstep(start, end, Math.max(0, num(seconds, 0)));
+}
+
+/**
+ * Display-knee weight for the rapatronic thermal minimum:
+ * full through 1.4 t_min, then fades to zero at 2 t_min.
+ */
+export function fireballThermalMinimumWeightAt(profile = {}, yieldKt = 1000, seconds = 0) {
+  const type = String(profile.burst_type ?? 'NUCLEAR_AIR');
+  if (!type.startsWith('NUCLEAR_')) return 0;
+  const kt = Math.max(0.001, num(yieldKt, 1000));
+  const tMin = 0.0035 * kt ** 0.4;
+  return 1 - smoothstep(1.4 * tMin, 2.0 * tMin, Math.max(0, num(seconds, 0)));
+}
+
+/** Numeric bridge for the u_fbNuclear shader uniform. */
+export function fireballNuclearUniformValue(fireball = {}) {
+  return fireball.nuclear === true ? 1 : 0;
+}
+
+/** Source vol_light.glh::fb_knee: HE = 6; nuclear = 10 down to 4 at t_min. */
+export function fireballDisplayKneeAt(profile = {}, yieldKt = 1000, seconds = 0) {
+  const type = String(profile.burst_type ?? 'NUCLEAR_AIR');
+  if (!type.startsWith('NUCLEAR_')) return 6;
+  return lerp(10, 4, fireballThermalMinimumWeightAt(profile, yieldKt, seconds));
+}
+
+/**
  * Состояние облака в расчётный момент s (секунды модельного времени).
  * @param {object} profile профиль бомбы из source-bomb-profiles.json (может быть {})
  * @param {object} zones   расчёт зон из nuclearBlastModel (radiiM/cloudTopKm/cloudCapKm)
@@ -147,6 +205,7 @@ export function blastShapeAt(profile = {}, zones = {}, yieldKt = 1000, s = 0) {
   const capRadius = Math.max(60, artLen(art.cap_radius_m, Math.max(cloudTop * 0.45, num(zones.cloudCapKm, 0) * 500)));
   const stemRadius = Math.max(25, artLen(art.stem_radius_m, capRadius * 0.17));
   const burstHeight = Math.max(0, num(profile.burst_height_m, 0));
+  const nuclear = String(profile.burst_type ?? 'NUCLEAR_AIR').startsWith('NUCLEAR_');
   const surface = burstHeight < fireballMax * 0.8;
 
   // Время: у малых зарядов всё происходит за секунды, у мегатонн — за минуты.
@@ -376,6 +435,9 @@ export function blastShapeAt(profile = {}, zones = {}, yieldKt = 1000, s = 0) {
   // дальнего края (он и рассыпался на отдельные шары); слишком тесная — режет облако.
   const cellH = 0.35 * halfH + 0.08 * capR;
   const ampH = Math.min(num(art.head_noise_amp, 0.16) * Math.min(capR, halfH * 1.8), halfH * 0.60, cellH * 0.85);
+  const stemCone = column ? Math.max(0, num(art.col_cone, 0)) : 0;
+  const stemTopLimit = stemCone > 0 ? stemTop * 1.4 : stemTop;
+  const stemMaxRadius = stemNow * Math.max(num(art.stem_flare, 1.35), (1 + stemCone) * (1 + Math.max(0, num(art.stem_top_flare, 0.5))));
   const ampS = stemRadius * 0.6;
   const ampK = surgeH * 1.05;
   const driftM = Math.hypot(num(wind[0], 2), num(wind[1], -1)) * s * 1.5;
@@ -387,7 +449,7 @@ export function blastShapeAt(profile = {}, zones = {}, yieldKt = 1000, s = 0) {
     ...rings.map((rg) => (rg.op > 0 ? rg.r : 0)));
   const liveTop = Math.max(
     headDens > 0.05 ? headY + halfH + ampH : 0,
-    stemDens > 0.05 ? stemTop + ampS : 0,
+    stemDens > 0.05 ? stemTopLimit + ampS : 0,
     fbOpacity > 0.05 ? fbY + fbR : 0,
     surgeDens > 0.05 ? surgeH + ampK : 0,
     extrasTop,
@@ -395,7 +457,7 @@ export function blastShapeAt(profile = {}, zones = {}, yieldKt = 1000, s = 0) {
   );
   const liveWide = Math.max(
     headDens > 0.05 ? capR + ampH : 0,
-    stemDens > 0.05 ? stemNow * 1.6 + ampS : 0,
+    stemDens > 0.05 ? stemMaxRadius + ampS : 0,
     fbOpacity > 0.05 ? fbR : 0,
     surgeDens > 0.05 ? surgeR + ampK : 0,
     extrasWide,
@@ -410,7 +472,13 @@ export function blastShapeAt(profile = {}, zones = {}, yieldKt = 1000, s = 0) {
     fireball: {
       y: fbY, r: fbR, temp, opacity: fbOpacity, skin,
       squash: num(art.fireball_squash, surface ? 1.05 : 1),
-      mottle: clamp01(smoothstep(t2 * 6, t2 * 30, s) * (1 - smoothstep(tFade0, tFade1, s))),
+      // Source ExplosionProfile.fireball_state: rapatronic mottling is early;
+      // surface roughness has its own later fb_rough_t2 timeline.
+      nuclear,
+      mottle: nuclear ? clamp01(1 - s / Math.max(t2 * num(art.mottle_t2, 2.5), 1e-4)) : 0,
+      roughness: fireballRoughnessAt(profile, kt, s),
+      thermalMinWeight: fireballThermalMinimumWeightAt(profile, kt, s),
+      displayKnee: fireballDisplayKneeAt(profile, kt, s),
       noise: num(art.fireball_noise, 0.14),
       noiseScale: num(art.fireball_noise_scale, 10),
       // Источник (explosion_profile.gd): emis = emission_scale(1600) * fireball_brightness.
@@ -443,7 +511,7 @@ export function blastShapeAt(profile = {}, zones = {}, yieldKt = 1000, s = 0) {
       hollow: clamp01(num(art.stem_hollow, 0.5)), rise: 1.2,
       col: rgb(art.stem_color, [0.30, 0.24, 0.18]), stretch: num(art.stem_stretch, 1.1),
       wobble: num(art.stem_wobble, 0.28), twist: num(art.stem_twist, 0),
-      topFlare: num(art.stem_top_flare, 0.5),
+      topFlare: num(art.stem_top_flare, 0.5), cone: stemCone,
     },
     skirt: {
       // У ядерного взрыва юбка — сплошной низкий холм под ножкой, а не кольцо:
@@ -500,7 +568,7 @@ export function blastShapeAt(profile = {}, zones = {}, yieldKt = 1000, s = 0) {
   };
 }
 
-const FS = /* glsl */ `
+export const FS = /* glsl */ `
 uniform sampler2D colorTexture;
 uniform sampler2D depthTexture;
 in vec2 v_textureCoordinates;
@@ -523,6 +591,10 @@ uniform vec4 u_fbLook;
 uniform vec4 u_fbShape;
 uniform vec4 u_fbTint;
 uniform float u_fbCut;
+uniform float u_fbRoughness;
+uniform float u_fbKnee;
+uniform float u_fbTminWeight;
+uniform float u_fbNuclear;
 uniform vec4 u_head;
 uniform vec4 u_headShape;
 uniform vec4 u_headColA;
@@ -537,6 +609,7 @@ uniform vec4 u_stemCol;
 uniform float u_stemWobble;
 uniform float u_stemTwist;
 uniform float u_stemTopFlare;
+uniform float u_stemCone;
 uniform vec4 u_skirt;
 uniform vec4 u_skirtCol;
 uniform float u_skirtFront;
@@ -682,20 +755,21 @@ float sdfHead(vec3 p) {
 }
 float stemRadiusAt(float y) {
   float h01 = clamp((y - u_stem.x) / max(u_stem.y - u_stem.x, 1.0), 0.0, 1.0);
-  // Ножка не цилиндр: у земли раструб, в середине — талия, под шляпой она
-  // расходится в шею и затягивается в голову. Именно ровная колонна с ровно
-  // срезанным верхом и давала «гвоздь» вместо гриба.
-  float r = u_stem.z * (1.0 + (u_stemShape.x - 1.0) * exp(-h01 * 3.0));
-  r *= 1.0 - u_stemShape.y * sin(min(h01 * 1.1, 0.94) * 3.14159) * 0.5;
-  float neck = smoothstep(0.62, 1.0, h01);
-  r *= 1.0 + (0.55 + u_stemTopFlare) * neck * neck;
+  // Direct port of stem_radius_at() in the pinned source shader.
+  float r = u_stem.z * (1.0 + (u_stemShape.x - 1.0) * exp(-h01 * 10.0));
+  r *= 1.0 - u_stemShape.y * sin(h01 * 3.14159265) * 0.5;
+  r *= 1.0 + u_stemCone * h01;
+  r *= 1.0 + u_stemTopFlare * pow(smoothstep(0.65, 1.0, h01), 2.0);
   return r;
+}
+float stemTopLimit() {
+  return u_stemCone > 0.0 ? u_stem.x + (u_stem.y - u_stem.x) * 1.4 : u_stem.y;
 }
 float sdfStem(vec3 p) {
   if (u_stem.z <= 0.0 || u_stem.w <= 0.0) return 1e9;
   float r = stemRadiusAt(p.y);
   float d = length(p.xz) - r;
-  float dv = max(u_stem.x - p.y, p.y - u_stem.y);
+  float dv = max(u_stem.x - p.y, p.y - stemTopLimit());
   return max(d, dv);
 }
 float sdfSkirt(vec3 p) {
@@ -749,7 +823,7 @@ float cheapDensity(vec3 p) {
   // Мягкая верхняя граница столба как у источника: аналитическая плоскость
   // вершины иначе отбрасывает на поднимающуюся голову ножом резаную полосу.
   if (u_stem.z > 0.0) {
-    float stopC = u_stem.y;
+    float stopC = stemTopLimit();
     d += clamp(-sdfStem(p) / u_stem.z, 0.0, 1.0) * u_stem.w
       * smoothstep(stopC, stopC - 0.35 * (stopC - u_stem.x), p.y);
   }
@@ -888,7 +962,8 @@ float stemDensity(vec3 p, float baseIn, out float nOut) {
   float coreIn = clamp(-base / max(r, 1.0), 0.0, 1.0);
   float lowK = smoothstep(u_stem.y * 0.45, 0.0, p.y);
   dens *= 1.0 - u_stemShape.z * coreIn * coreIn * (0.3 + 0.7 * lowK);
-  dens *= smoothstep(u_stem.y + r * 0.5, u_stem.y - r * 3.0 * (0.5 + 0.8 * lf), p.y);
+  float topLimit = stemTopLimit();
+  dens *= smoothstep(topLimit + r * 0.5, topLimit - r * 3.0 * (0.5 + 0.8 * lf), p.y);
   return dens * u_stem.w * env;
 }
 float stemDensity(vec3 p, out float nOut) {
@@ -950,26 +1025,70 @@ void shellDensity(vec4 sh, int k, vec3 p, vec3 ph, out float di, out float diw) 
   if (k == 1) dsh = abs(dsh + sh.z * 0.25) - sh.z * 0.25;
   shellCore(sh, k, psh, ph, dsh, di, diw);
 }
-float fireballDensity(vec3 p, out float lqOut, out float blotch) {
-
+float fireballDensity(vec3 p, out float lqOut, out float blotch, out float mottOut,
+  out float cellsOut, out float sootOut) {
   lqOut = 2.0;
   blotch = 0.5;
+  mottOut = 0.0;
+  cellsOut = 0.5;
+  sootOut = 0.0;
   if (u_fb.w <= 0.0 || u_fbLook.w <= 0.0) return 0.0;
-  vec3 q = (p - u_fb.xyz) / u_fb.w;
+  float radius = max(u_fb.w, 1.0);
+  vec3 qu = (p - u_fb.xyz) / radius;
+  vec3 q = qu;
   q.y /= u_fbShape.x;
   float lq = length(q);
+  float rough = clamp(u_fbRoughness, 0.0, 1.0);
   if (lq > 1.0 + u_fbLook.z * 1.6 + 0.08) return 0.0;
-  vec3 nq = q * u_fbShape.z * 0.18 + vec3(u_seed, u_seed * 0.7, u_age * 0.02);
+
+  // Atomic Bombs 3.4 vol_fields.glh: early surface is nearly spherical;
+  // turbulence grows later on a separate profile timeline.
+  vec3 dir = q / max(lq, 1e-3);
+  float sc = u_fbShape.z * 0.18;
+  vec3 nq = (mix(dir, qu, 0.58 * rough) + qu * 0.12) * sc
+    + vec3(u_seed, u_seed * 0.7, u_age * 0.02);
   vec3 nr = mat3(vec3(0.80, 0.36, -0.48), vec3(-0.60, 0.48, -0.64), vec3(0.0, 0.80, 0.60)) * nq;
   float n1 = nlf(nq);
   float n2 = nbl(nr * 2.3 + 3.1);
-  float disp = (n1 - 0.5) * 2.0 * u_fbLook.z + (n2 - 0.5) * u_fbLook.z * 0.5;
-  if (u_fbShape.y > 0.0) disp += u_fbShape.y * (nbl(q * 2.2 + u_seed) - 0.5) * 0.10;
+  float aEff = u_fbLook.z * mix(0.15, 1.0, rough);
+  float pocket = nlf(nq * 0.52 + vec3(1.7, 2.6, 3.1));
+  float bulge = mix(n1, 0.57 * n1 + 0.43 * pocket, rough);
+  float disp = (bulge - 0.5) * 2.0 * aEff + (n2 - 0.5) * aEff * 0.29 * rough;
   float dd = lq - 1.0 - disp;
-  if (u_fbCut > -1e8) dd = max(dd, (u_fbCut - p.y) / max(u_fb.w, 1.0) + (n1 - 0.5) * 0.08);
+  float mot = clamp(u_fbShape.y, 0.0, 1.0);
+  float fold = (n1 - 0.46) * 0.19 + (n2 - 0.50) * 0.086;
+  float edge = (u_fbCut - p.y) / radius + mix(0.08 * (n1 - 0.5), fold, 1.0 - mot);
+  dd = max(dd, edge);
   lqOut = lq;
-  blotch = nlf(nr * 0.9 + 7.7) * 0.6 + n2 * 0.25 + n1 * 0.15;
-  return smoothstep(0.05, -0.12, dd);
+  blotch = nlf(nr * 0.9 + 7.7) * 0.6 + nbl(nr * 1.7 + 1.9) * 0.25 + n1 * 0.15;
+  if (mot > 0.0) {
+    float bl = nlf(qu * 0.55 + vec3(u_seed * 0.31, 2.0, u_seed * 0.17));
+    float sp = nbl(qu * 0.42 + vec3(4.0, u_seed * 0.53, 1.0));
+    mottOut = mot * mot * mot * (0.8 * (bl - 0.5) + smoothstep(0.84, 0.95, sp));
+  }
+  if (u_fbNuclear > 0.5) {
+    // Atomic Bombs 3.4 vol_fields.glh: convective cells are sampled in volume
+    // coordinates, while soot forms separately in the gaps as the outer skin cools.
+    mat3 rot = mat3(
+      vec3(0.80, 0.36, -0.48),
+      vec3(-0.60, 0.48, -0.64),
+      vec3(0.0, 0.80, 0.60));
+    vec3 layer = rot * (qu * sc * 0.98 + vec3(u_seed, u_seed * 0.7, u_age * 0.02));
+    vec3 warp = layer + vec3(n2 - 0.5, n1 - 0.5, n1 - n2) * 0.109;
+    float cellN = nlf(warp * 0.9 + 7.7);
+    float seams = nbl(warp * 1.7 + 1.9);
+    float flakes = nbl(layer * 4.3 + cellN * 0.24);
+    cellsOut = clamp(0.5 + 0.82 * (cellN - 0.50) + 0.53 * (seams - 0.5)
+      + 0.21 * (flakes - 0.5) + 0.18 * (n1 - 0.5)
+      - 0.27 * smoothstep(-0.18, 0.0, edge), 0.0, 1.0);
+    float skin = clamp(u_fbShape.w, 0.0, 1.0);
+    if (skin > 0.0) {
+      float cn = nbl(qu * 1.6 + vec3(u_seed * 0.7, 3.3, 1.1));
+      float threshold = 0.18 + 0.34 * skin;
+      sootOut = skin * (1.0 - smoothstep(threshold - 0.1, threshold + 0.1, cn));
+    }
+  }
+  return smoothstep(mix(0.008, 0.05, rough), -mix(0.03, 0.12, rough), dd);
 }
 
 // AgX — тот же тонмаппер, что у источника: Godot рендерит сцену в
@@ -1215,7 +1334,10 @@ void main() {
     float dh = headDensity(ph, sdH, cauli, headBump);
     float ds = stemDensity(p, sdS, sn);
     float dk = skirtDensity(p, sdK, kn);
-    float df = fireballDensity(ph, lq, blotch);
+    float fireballMottle;
+    float fireballCells;
+    float fireballSoot;
+    float df = fireballDensity(ph, lq, blotch, fireballMottle, fireballCells, fireballSoot);
     float fbo = df * u_fbLook.w;
     float dr = ringDensity(ph, sdR);
     float di0;
@@ -1276,7 +1398,10 @@ void main() {
         smoothstep(0.18, 0.75, clamp(p.y / max(u_stem.y, 1.0), 0.0, 1.0)) * 0.72)
         * (1.0 + (sn - 0.47) * 2.6);
       vec3 cSkirt = u_skirtCol.rgb * (0.8 + 0.35 * kn) * 0.65;
-      vec3 cFb = mix(vec3(0.30, 0.13, 0.06), vec3(0.10, 0.07, 0.05), clamp(u_fbShape.w, 0.0, 1.0));
+      vec3 cFb = u_fbNuclear > 0.5
+        ? mix(vec3(0.12, 0.10, 0.08), vec3(0.05, 0.045, 0.04),
+          max(clamp(u_fbShape.w, 0.0, 1.0), fireballSoot))
+        : mix(vec3(0.30, 0.13, 0.06), vec3(0.10, 0.07, 0.05), clamp(u_fbShape.w, 0.0, 1.0));
       vec3 cDome = (u_domeCol.x >= 0.0 ? u_domeCol.rgb : u_groundCol * vec3(0.62, 0.58, 0.52))
         * (1.0 - 0.6 * dcrack);
       // кольца и ледяные линзы — почти белый рассеиватель, как в источнике
@@ -1366,17 +1491,43 @@ void main() {
       }
 
       if (fbo > 0.0) {
-        float cellLo = u_fbLook.x < 3500.0 ? 0.92 : 0.86;
-        float cellHi = u_fbLook.x < 3500.0 ? 1.05 : 1.08;
-        float tloc = u_fbLook.x * mix(cellLo, cellHi, smoothstep(0.15, 0.85, blotch))
-          * mix(1.08, 0.86, smoothstep(0.4, 1.0, lq));
-        vec3 bc = blackbody(tloc);
-        bc = mix(bc, pow(bc, vec3(1.7)), 0.2);
+        float lum;
+        vec3 bc;
+        if (u_fbNuclear > 0.5) {
+          // Source vol_march.comp: cell temperature, view-angle limb falloff,
+          // soot-lane cooling and radiance suppression stay independent controls.
+          float viewMu = clamp(dot(rd, L), 0.0, 1.0);
+          float cellLo = u_fbLook.x < 3500.0 ? 0.92 : 0.86;
+          float cellHi = u_fbLook.x < 3500.0 ? 1.05 : 1.08;
+          float tloc = u_fbLook.x * mix(cellLo, cellHi, smoothstep(0.15, 0.85, fireballCells))
+            * mix(0.84, 1.06, sqrt(viewMu));
+          tloc *= (1.0 - 0.25 * fireballSoot) * mix(1.0, 0.9, smoothstep(0.85, 1.3, lq));
+          float colorTemp = min(tloc * (1.0 + 0.5 * fireballMottle), 6500.0);
+          bc = blackbody(colorTemp);
+          bc = mix(bc, pow(bc, vec3(1.7)), 0.2);
+          lum = bbLum(tloc) * u_fbLook.y;
+          lum /= 1.0 + lum * u_exposure / max(u_fbKnee, 1e-4);
+          lum *= max(1.0 + mix(0.3, 1.0, clamp(u_fbTminWeight, 0.0, 1.0)) * fireballMottle, 0.0);
+          float flow = 1.0 - clamp(u_fbShape.y, 0.0, 1.0);
+          float chalk = smoothstep(0.22, 0.76, fireballCells);
+          float ember = (0.28 + 0.86 * chalk) * (0.54 + 0.50 * sqrt(viewMu));
+          float crack = 1.0 - smoothstep(0.17, 0.48, fireballCells);
+          lum *= (1.0 - 0.8 * fireballSoot) * mix(1.0, ember, flow);
+          bc *= mix(vec3(1.0), vec3(1.0, 0.51, 0.23), flow * crack);
+        } else {
+          // Preserve the existing HE / thermobaric display path.
+          float cellLo = u_fbLook.x < 3500.0 ? 0.92 : 0.86;
+          float cellHi = u_fbLook.x < 3500.0 ? 1.05 : 1.08;
+          float tloc = u_fbLook.x * mix(cellLo, cellHi, smoothstep(0.15, 0.85, blotch))
+            * mix(1.08, 0.86, smoothstep(0.4, 1.0, lq));
+          bc = blackbody(tloc);
+          bc = mix(bc, pow(bc, vec3(1.7)), 0.2);
+          lum = bbLum(tloc) * u_fbLook.y;
+          lum /= 1.0 + lum * u_exposure / max(u_fbKnee, 1e-4);
+          lum *= max(1.0 + mix(0.3, 1.0, clamp(u_fbTminWeight, 0.0, 1.0)) * fireballMottle, 0.0);
+          lum *= 1.0 - clamp(u_fbShape.w, 0.0, 1.0) * smoothstep(0.35, 0.7, blotch) * 0.85;
+        }
         bc += u_fbTint.rgb * u_fbTint.w * 0.6;
-        float lum = bbLum(tloc) * u_fbLook.y;
-        lum /= 1.0 + lum * u_exposure / 6.0;
-        lum *= 1.0 + u_fbShape.y * (0.7 * smoothstep(0.8, 1.0, lq) - 0.25);
-        lum *= 1.0 - clamp(u_fbShape.w, 0.0, 1.0) * smoothstep(0.35, 0.7, blotch) * 0.85;
         emit += bc * lum * (fbo * kf) / max(wsum, 1e-9);
       }
       if (dh > 0.0 && u_headHeat.y > 0.0) {
@@ -1554,12 +1705,13 @@ export function createNuclearVolumetrics({
     u_exposure: 1,
     u_fb: new Cesium.Cartesian4(), u_fbLook: new Cesium.Cartesian4(),
     u_fbShape: new Cesium.Cartesian4(), u_fbTint: new Cesium.Cartesian4(), u_fbCut: -1e9,
+    u_fbRoughness: 0, u_fbKnee: 10, u_fbTminWeight: 0, u_fbNuclear: 0,
     u_head: new Cesium.Cartesian4(), u_headShape: new Cesium.Cartesian4(),
     u_headColA: new Cesium.Cartesian4(), u_headColB: new Cesium.Cartesian4(),
     u_headHeat: new Cesium.Cartesian4(), u_headDetail: new Cesium.Cartesian4(), u_lobes: 0,
     u_headRamp: 1,
     u_stem: new Cesium.Cartesian4(), u_stemShape: new Cesium.Cartesian4(), u_stemCol: new Cesium.Cartesian4(),
-    u_stemWobble: 0, u_stemTwist: 0, u_stemTopFlare: 0,
+    u_stemWobble: 0, u_stemTwist: 0, u_stemTopFlare: 0, u_stemCone: 0,
     u_skirt: new Cesium.Cartesian4(), u_skirtCol: new Cesium.Cartesian4(), u_skirtFront: 0,
     u_ring0: new Cesium.Cartesian4(), u_ring1: new Cesium.Cartesian4(),
     u_ring2: new Cesium.Cartesian4(), u_ring3: new Cesium.Cartesian4(),
@@ -1751,6 +1903,10 @@ export function createNuclearVolumetrics({
     uniforms.u_fbShape.x = fb.squash; uniforms.u_fbShape.y = fb.mottle; uniforms.u_fbShape.z = fb.noiseScale; uniforms.u_fbShape.w = fb.skin;
     uniforms.u_fbTint.x = fb.tint[0]; uniforms.u_fbTint.y = fb.tint[1]; uniforms.u_fbTint.z = fb.tint[2]; uniforms.u_fbTint.w = fb.tintStrength;
     uniforms.u_fbCut = fb.cut;
+    uniforms.u_fbRoughness = fb.roughness;
+    uniforms.u_fbKnee = fb.displayKnee;
+    uniforms.u_fbTminWeight = fb.thermalMinWeight;
+    uniforms.u_fbNuclear = fireballNuclearUniformValue(fb);
 
     const hd = st.head;
     uniforms.u_head.x = 0; uniforms.u_head.y = hd.y; uniforms.u_head.z = 0; uniforms.u_head.w = hd.density > 0.002 ? hd.r : 0;
@@ -1767,6 +1923,7 @@ export function createNuclearVolumetrics({
     uniforms.u_stemShape.x = sm.flare; uniforms.u_stemShape.y = sm.waist; uniforms.u_stemShape.z = sm.hollow; uniforms.u_stemShape.w = sm.rise;
     uniforms.u_stemCol.x = sm.col[0]; uniforms.u_stemCol.y = sm.col[1]; uniforms.u_stemCol.z = sm.col[2]; uniforms.u_stemCol.w = sm.stretch;
     uniforms.u_stemWobble = sm.wobble; uniforms.u_stemTwist = sm.twist; uniforms.u_stemTopFlare = sm.topFlare;
+    uniforms.u_stemCone = sm.cone;
 
     const sk = st.skirt;
     uniforms.u_skirt.x = sk.r; uniforms.u_skirt.y = sk.h; uniforms.u_skirt.z = sk.density; uniforms.u_skirt.w = sk.inner;

@@ -7,6 +7,7 @@ import { blastShapeAt } from './nuclearVolumetrics.js';
 import { nuclearBanFor, NUKE_BAN_ERROR } from '../nuclearBan.js';
 import { errorText } from '../i18n/ru.js';
 import { SHAME_EVENT, isShamed, triggerShame } from './shame.js';
+import { createAtomicBombsPreview } from './atomicBombsPreview.js';
 
 const BOMBS = [
   { id: 'fat-man', name: 'Толстяк (Fat Man)', country: 'США', year: '1945', yieldKt: 21, kind: 'Плутониевая атомная бомба' },
@@ -123,6 +124,8 @@ export function createNuclearRange({ root, viewer, layers, onOpen = () => {}, on
     <div class="k-nrange-muted">Полёт над городом: W/S — вперёд-назад, A/D — вбок, Q/E — разворот, Z/X — вниз/вверх, Shift — ускорение. Колесо мыши — зум от 1 м до всего диска Земли, тот же шаг у кнопок «+» и «−» на карте. Пока полигон открыт, интерфейс партии скрыт, а любое движение камеры или колеса перебивает авто-наводку кадра.</div>
   `;
   root.appendChild(panel);
+  const atomicBombsPreview = createAtomicBombsPreview({ root: panel, viewer });
+  panel.insertBefore(atomicBombsPreview.element, panel.querySelector('label'));
 
   // Пищалка правила. Вне панели она держится специально: панель скроллится и
   // живёт справа, а запрет игрок должен увидеть по центру экрана ровно в тот
@@ -181,6 +184,7 @@ export function createNuclearRange({ root, viewer, layers, onOpen = () => {}, on
           damageEntities: damageSource?.entities?.values?.length ?? 0,
           lastTestResult,
           nuclearLive: layers.nuclearLive(),
+          visualPreview: atomicBombsPreview.snapshot(),
         };
       },
     });
@@ -308,6 +312,7 @@ export function createNuclearRange({ root, viewer, layers, onOpen = () => {}, on
     const city = matches[Number(cityResults.value)];
     if (!city) return;
     target = { lon: city[2], lat: city[1] };
+    atomicBombsPreview.setLocation(target);
     targetName = city[0];
     status.textContent = `Выбран город: ${city[0]} · ${city[1].toFixed(3)}°, ${city[2].toFixed(3)}°`;
     onCameraIntent();
@@ -320,6 +325,7 @@ export function createNuclearRange({ root, viewer, layers, onOpen = () => {}, on
   // пустом экране, и возвращается ровно в момент закрытия панели.
   const setOpen = (open) => {
     panel.hidden = !open;
+    atomicBombsPreview.setVisible(open);
     root.classList.toggle('k-cinema', open);
     trigger.setAttribute('aria-expanded', String(open));
     // Открытие витрины сообщается наверх: пока полигон виден, качество картинки
@@ -355,6 +361,7 @@ export function createNuclearRange({ root, viewer, layers, onOpen = () => {}, on
     // Маска территории стреляет не здесь: точка берётся любая, иначе запрет
     // выглядел бы как сломанная наводка, а не как отказ по кнопке запуска.
     target = point;
+    atomicBombsPreview.setLocation(target);
     targetName = 'Пользовательская точка';
     onCameraIntent();
     selecting = false;
@@ -394,6 +401,7 @@ export function createNuclearRange({ root, viewer, layers, onOpen = () => {}, on
     // летит 2.4 s, иначе приезжает уже на остывший гриб.
     releaseKeys();
     const frameRadius = frameCloud(target.lon, target.lat);
+    atomicBombsPreview.setVisible(false);
     testButton.disabled = true;
     status.textContent = `Запускаю ${bomb.name} над ${targetName}, кадр с ${Math.round(frameRadius / 100) / 10} км…`;
     try {
@@ -431,6 +439,7 @@ export function createNuclearRange({ root, viewer, layers, onOpen = () => {}, on
     destroy() {
       window.removeEventListener(SHAME_EVENT, onShame);
       handler.destroy();
+      atomicBombsPreview.destroy();
       clearTimeout(toastTimer);
       root.classList.remove('k-cinema');
       trigger.remove();

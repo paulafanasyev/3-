@@ -200,6 +200,8 @@ jobs:
           VITE_KUPOL_QA: "1"
       - name: Verify nuclear range, camera aim, damage, audio and responsive layout
         run: node scripts/nuclear-range-browser-smoke.mjs
+      - name: Verify Atomic Bombs visual timeline controls
+        run: node scripts/atomic-bombs-preview-smoke.mjs
       - name: Upload browser evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
