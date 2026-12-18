@@ -8,10 +8,7 @@ import {
   reduceVisualPlayback,
   VISUAL_PLAYBACK_RATES,
 } from './atomicBombsPlayback.js';
-import {
-  createObservationCameraController,
-  OBSERVATION_CAMERA_PRESETS,
-} from './atomicBombsCamera.js';
+import { createObservationCameraController } from './atomicBombsCamera.js';
 
 const WIDTH = 720;
 const HEIGHT = 360;
@@ -301,13 +298,16 @@ export function createAtomicBombsPreview({ root, viewer }) {
     throw new TypeError('Preview root must be a DOM element');
   }
   let state = createVisualPlaybackState(DEFAULT_VISUAL_TIMELINE.durationMs);
+  let returnCameraHeight = null;
   const cameraController = createObservationCameraController({
     capture() {
-      return {
-        position: viewer.camera.positionWC.clone(),
-        direction: viewer.camera.directionWC.clone(),
-        up: viewer.camera.upWC.clone(),
+      const pose = {
+        position: Cesium.Cartesian3.clone(viewer.camera.positionWC),
+        direction: Cesium.Cartesian3.clone(viewer.camera.directionWC),
+        up: Cesium.Cartesian3.clone(viewer.camera.upWC),
       };
+      returnCameraHeight = viewer.camera.positionCartographic?.height ?? null;
+      return pose;
     },
     applyPreset(mode, point, preset) {
       viewer.camera.setView({
@@ -325,6 +325,7 @@ export function createAtomicBombsPreview({ root, viewer }) {
         destination: pose.position,
         orientation: { direction: pose.direction, up: pose.up },
       });
+      returnCameraHeight = null;
       viewer.scene.requestRender();
     },
   });
@@ -335,6 +336,7 @@ export function createAtomicBombsPreview({ root, viewer }) {
       height: Number.isFinite(viewer.camera.positionCartographic?.height)
         ? viewer.camera.positionCartographic.height
         : null,
+      returnHeight: returnCameraHeight,
     });
   };
   const globePreview = createGlobePreview(viewer, () => sampleVisualTimeline(DEFAULT_VISUAL_TIMELINE, state.timeMs).channels);

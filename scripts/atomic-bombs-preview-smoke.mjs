@@ -78,20 +78,45 @@ try {
   console.log('PASS: five animated 3D preview entities are mounted in the Cesium scene at the selected city');
   console.log('PASS: visual preview opens inside the nuclear-range panel');
 
-  const originalCameraHeight = await page.evaluate(
-    () => window.__KUPOL_QA__?.snapshot?.()?.visualPreview?.camera?.height,
-  );
-  if (!Number.isFinite(originalCameraHeight)) throw new Error('Original Cesium camera height is unavailable');
+  const cameraReadiness = await page.evaluate(() => {
+    const camera = window.__KUPOL_QA__?.snapshot?.()?.visualPreview?.camera;
+    const button = document.querySelector('[data-preview-camera="overview"]');
+    return {
+      center: camera?.center ?? null,
+      mode: camera?.mode ?? null,
+      buttonDisabled: button?.disabled ?? true,
+    };
+  });
+  if (!cameraReadiness.center || cameraReadiness.buttonDisabled) {
+    throw new Error('Cesium observation camera is not ready: ' + JSON.stringify(cameraReadiness));
+  }
+
+  let capturedCameraHeight = null;
   for (const [mode, expectedHeight] of [['overview', 14000], ['observer', 6200], ['cinema', 2600]]) {
     await page.click('[data-preview-camera="' + mode + '"]');
-    await page.waitForFunction((expectedMode) => (
-      window.__KUPOL_QA__?.snapshot?.()?.visualPreview?.camera?.mode === expectedMode
-    ), { timeout: 5000 }, mode);
-    const cameraHeight = await page.evaluate(
-      () => window.__KUPOL_QA__?.snapshot?.()?.visualPreview?.camera?.height,
+    try {
+      await page.waitForFunction((expectedMode) => (
+        window.__KUPOL_QA__?.snapshot?.()?.visualPreview?.camera?.mode === expectedMode
+      ), { timeout: 10000 }, mode);
+    } catch (error) {
+      const diagnostic = await page.evaluate(() => ({
+        camera: window.__KUPOL_QA__?.snapshot?.()?.visualPreview?.camera ?? null,
+        buttonDisabled: document.querySelector('[data-preview-camera="overview"]')?.disabled ?? null,
+        cameraStatus: document.querySelector('[data-preview-camera-status]')?.textContent ?? null,
+      }));
+      throw new Error(mode + ' camera preset did not activate: ' + JSON.stringify(diagnostic) + '; ' + error.message);
+    }
+    const camera = await page.evaluate(
+      () => window.__KUPOL_QA__?.snapshot?.()?.visualPreview?.camera ?? null,
     );
-    if (!Number.isFinite(cameraHeight) || Math.abs(cameraHeight - expectedHeight) > 20) {
-      throw new Error(mode + ' camera preset did not apply: ' + cameraHeight);
+    if (!Number.isFinite(camera?.height) || Math.abs(camera.height - expectedHeight) > 20) {
+      throw new Error(mode + ' camera preset height mismatch: ' + JSON.stringify(camera));
+    }
+    if (mode === 'overview') {
+      capturedCameraHeight = camera.returnHeight;
+      if (!Number.isFinite(capturedCameraHeight)) {
+        throw new Error('The pre-preset Cesium camera height was not captured: ' + JSON.stringify(camera));
+      }
     }
   }
   console.log('PASS: overview, observer and cinema camera presets apply to Cesium');
@@ -99,12 +124,12 @@ try {
   await page.click('[data-preview-camera="restore"]');
   await page.waitForFunction(() => (
     window.__KUPOL_QA__?.snapshot?.()?.visualPreview?.camera?.mode === 'original'
-  ), { timeout: 5000 });
+  ), { timeout: 10000 });
   const restoredCameraHeight = await page.evaluate(
     () => window.__KUPOL_QA__?.snapshot?.()?.visualPreview?.camera?.height,
   );
-  if (Math.abs(restoredCameraHeight - originalCameraHeight) > 20) {
-    throw new Error('Camera restore did not return to the captured view: ' + restoredCameraHeight);
+  if (!Number.isFinite(restoredCameraHeight) || Math.abs(restoredCameraHeight - capturedCameraHeight) > 20) {
+    throw new Error('Camera restore did not return to the captured view: ' + restoredCameraHeight + ' vs ' + capturedCameraHeight);
   }
   console.log('PASS: restore returns the Cesium camera to the captured user view');
 

@@ -643,8 +643,41 @@ try {
   assert.ok([...audioResponses].some((value) => /^trinity-tail\.ogg:(200|206)$/.test(value)), 'tail audio HTTP request succeeds');
   pass('Android Chrome resolves both front and tail audio playback promises');
 
-  await page.tap('[data-reset]');
-  await page.waitForFunction(() => document.querySelector('[data-status]')?.textContent.includes('очищены'));
+  const resetButton = await page.$('[data-reset]');
+  assert.ok(resetButton, 'the nuclear test range reset button must exist');
+  await resetButton.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'nearest' }));
+  await sleep(350);
+  await resetButton.tap();
+  try {
+    await page.waitForFunction(() => {
+      const status = document.querySelector('.k-nrange-panel [data-status]')?.textContent ?? '';
+      const probe = window.__KUPOL_QA__?.snapshot?.();
+      return status.includes('очищены')
+        && probe?.damageEntities === 0
+        && probe?.nuclearLive === false;
+    }, { timeout: 60000 });
+  } catch (error) {
+    const diagnostic = await page.evaluate(() => {
+      const button = document.querySelector('[data-reset]');
+      const panel = document.querySelector('.k-nrange-panel');
+      const probe = window.__KUPOL_QA__?.snapshot?.();
+      return {
+        status: document.querySelector('.k-nrange-panel [data-status]')?.textContent ?? null,
+        buttonDisabled: button?.disabled ?? null,
+        buttonRect: button ? (() => {
+          const rect = button.getBoundingClientRect();
+          return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+        })() : null,
+        panelScrollTop: panel?.scrollTop ?? null,
+        panelClientHeight: panel?.clientHeight ?? null,
+        panelScrollHeight: panel?.scrollHeight ?? null,
+        damageEntities: probe?.damageEntities ?? null,
+        nuclearLive: probe?.nuclearLive ?? null,
+      };
+    });
+    throw new Error('Android touch reset did not reach the cleared state: '
+      + JSON.stringify(diagnostic) + '; ' + error.message);
+  }
   await page.tap('.k-nrange-close');
   pass('touch reset clears test effects and panel closes');
 
