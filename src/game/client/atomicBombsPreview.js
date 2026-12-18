@@ -1,3 +1,4 @@
+import * as Cesium from 'cesium';
 import {
   DEFAULT_VISUAL_TIMELINE,
   sampleVisualTimeline,
@@ -143,10 +144,160 @@ function drawPreview(context, playbackState) {
   context.fillText(formatTime(playbackState.timeMs) + ' / ' + formatTime(playbackState.durationMs), 18, h - 16);
 }
 
-export function createAtomicBombsPreview({ root }) {
+function createGlobePreview(viewer, getChannels) {
+  if (!viewer?.scene || !viewer?.dataSources) {
+    throw new TypeError('A live Cesium Viewer is required for the 3D preview');
+  }
+
+  const dataSource = new Cesium.CustomDataSource('atomic-bombs-visual-preview');
+  dataSource.show = false;
+  viewer.dataSources.add(dataSource);
+
+  let center = null;
+  let panelVisible = false;
+  let detailsVisible = false;
+
+  const readChannel = (name) => clamp01(getChannels()[name] ?? 0);
+  const property = (callback) => new Cesium.CallbackProperty(callback, false);
+  const positionAt = (height) => property(() => (
+    center
+      ? Cesium.Cartesian3.fromDegrees(center.lon, center.lat, Math.max(0, height()))
+      : Cesium.Cartesian3.ZERO
+  ));
+  const visibleWhen = (channel, threshold = 0.01) => property(
+    () => dataSource.show && Boolean(center) && readChannel(channel) > threshold,
+  );
+  const colorAt = (rgb, alpha) => new Cesium.ColorMaterialProperty(property(
+    () => new Cesium.Color(rgb[0], rgb[1], rgb[2], clamp01(alpha())),
+  ));
+  const radiiAt = (channel, base, spread, zBase, zSpread) => property(() => {
+    const value = readChannel(channel);
+    const radius = base + spread * value;
+    return new Cesium.Cartesian3(radius, radius * 0.92, zBase + zSpread * value);
+  });
+
+  const addEllipsoid = ({ id, channel, height, base, spread, zBase, zSpread, color, alpha }) => (
+    dataSource.entities.add({
+      id,
+      position: positionAt(() => height(readChannel(channel))),
+      show: visibleWhen(channel),
+      ellipsoid: {
+        radii: radiiAt(channel, base, spread, zBase, zSpread),
+        material: colorAt(color, () => alpha * readChannel(channel)),
+        outline: false,
+      },
+    })
+  );
+
+  addEllipsoid({
+    id: 'atomic-preview-fireball',
+    channel: 'fireball',
+    height: (v) => 350 + v * 700,
+    base: 180, spread: 620, zBase: 180, zSpread: 620,
+    color: [1, 0.48, 0.18], alpha: 0.78,
+  });
+  addEllipsoid({
+    id: 'atomic-preview-stem',
+    channel: 'cloud',
+    height: (v) => 1_700 + v * 1_200,
+    base: 280, spread: 520, zBase: 850, zSpread: 2_500,
+    color: [0.47, 0.48, 0.48], alpha: 0.42,
+  });
+  addEllipsoid({
+    id: 'atomic-preview-cap',
+    channel: 'cloud',
+    height: (v) => 3_200 + v * 2_900,
+    base: 420, spread: 1_800, zBase: 250, zSpread: 1_150,
+    color: [0.62, 0.62, 0.58], alpha: 0.46,
+  });
+
+  dataSource.entities.add({
+    id: 'atomic-preview-dust',
+    position: positionAt(() => 8),
+    show: visibleWhen('dust'),
+    ellipse: {
+      semiMajorAxis: property(() => 700 + readChannel('dust') * 4_500),
+      semiMinorAxis: property(() => (700 + readChannel('dust') * 4_500) * 0.94),
+      height: 8,
+      material: colorAt([0.62, 0.52, 0.42], () => 0.16 * readChannel('dust')),
+      outline: false,
+    },
+  });
+
+  dataSource.entities.add({
+    id: 'atomic-preview-shock-ring',
+    position: positionAt(() => 14),
+    show: visibleWhen('shockwave'),
+    ellipse: {
+      semiMajorAxis: property(() => 500 + readChannel('shockwave') * 5_500),
+      semiMinorAxis: property(() => (500 + readChannel('shockwave') * 5_500) * 0.98),
+      height: 14,
+      material: Cesium.Color.TRANSPARENT,
+      outline: true,
+      outlineColor: property(() => Cesium.Color.WHITE.withAlpha(0.54 * readChannel('shockwave'))),
+      outlineWidth: 2,
+    },
+  });
+
+  function sync() {
+    dataSource.show = Boolean(center && panelVisible && detailsVisible);
+    viewer.scene.requestRender();
+  }
+
+  return {
+    setCenter(point) {
+      if (point === null) {
+        center = null;
+      } else if (
+        !point || !Number.isFinite(point.lon) || !Number.isFinite(point.lat)
+        || point.lon < -180 || point.lon > 180 || point.lat < -90 || point.lat > 90
+      ) {
+        throw new TypeError('3D preview center must be a valid longitude/latitude pair');
+      } else {
+        center = { lon: point.lon, lat: point.lat };
+      }
+      sync();
+    },
+    setPanelVisible(visible) {
+      panelVisible = Boolean(visible);
+      sync();
+    },
+    setDetailsVisible(visible) {
+      detailsVisible = Boolean(visible);
+      sync();
+    },
+    snapshot() {
+      const time = viewer.clock.currentTime;
+      const entities = dataSource.entities.values;
+      const positionsReady = entities.filter((entity) => (
+        entity.position?.getValue?.(time) instanceof Cesium.Cartesian3
+      )).length;
+      const geometryReady = entities.filter((entity) => (
+        entity.ellipsoid?.radii?.getValue?.(time) instanceof Cesium.Cartesian3
+        || Number.isFinite(entity.ellipse?.semiMajorAxis?.getValue?.(time))
+      )).length;
+      return Object.freeze({
+        visible: dataSource.show,
+        entityCount: entities.length,
+        positionsReady,
+        geometryReady,
+        center: center ? Object.freeze({ ...center }) : null,
+      });
+    },
+    destroy() {
+      dataSource.show = false;
+      viewer.dataSources.remove(dataSource, true);
+      viewer.scene.requestRender();
+    },
+  };
+}
+
+export function createAtomicBombsPreview({ root, viewer }) {
   if (!root || typeof root.appendChild !== 'function') {
     throw new TypeError('Preview root must be a DOM element');
   }
+  let state = createVisualPlaybackState(DEFAULT_VISUAL_TIMELINE.durationMs);
+  const globePreview = createGlobePreview(viewer, () => sampleVisualTimeline(DEFAULT_VISUAL_TIMELINE, state.timeMs).channels);
 
   const style = document.createElement('style');
   style.textContent = [
@@ -209,7 +360,6 @@ export function createAtomicBombsPreview({ root }) {
   const cinema = element.querySelector('[data-preview-cinema]');
   const timeLabel = element.querySelector('[data-preview-time]');
 
-  let state = createVisualPlaybackState(DEFAULT_VISUAL_TIMELINE.durationMs);
   let frameId = 0;
   let previousFrameTime = null;
   let destroyed = false;
@@ -223,6 +373,7 @@ export function createAtomicBombsPreview({ root }) {
   const render = () => {
     if (destroyed) return;
     drawPreview(context, state);
+    viewer.scene.requestRender();
     seek.value = String(Math.round(state.timeMs));
     timeLabel.textContent = formatTime(state.timeMs) + ' / ' + formatTime(state.durationMs);
     playButton.textContent = state.playing ? 'Пауза' : 'Воспроизвести';
@@ -289,6 +440,7 @@ export function createAtomicBombsPreview({ root }) {
   });
 
   details.addEventListener('toggle', () => {
+    globePreview.setDetailsVisible(details.open);
     if (!details.open && state.playing) {
       state = reduceVisualPlayback(state, { type: 'pause' });
       stopFrame();
@@ -300,13 +452,16 @@ export function createAtomicBombsPreview({ root }) {
 
   return {
     element,
+    setLocation(point) { globePreview.setCenter(point); },
+    setVisible(visible) { globePreview.setPanelVisible(visible); },
     snapshot() {
-      return Object.freeze({ ...state });
+      return Object.freeze({ ...state, globe: globePreview.snapshot() });
     },
     destroy() {
       if (destroyed) return;
       destroyed = true;
       stopFrame();
+      globePreview.destroy();
       element.remove();
       style.remove();
     },

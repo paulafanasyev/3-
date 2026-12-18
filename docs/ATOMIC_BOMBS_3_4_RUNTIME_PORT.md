@@ -46,3 +46,18 @@ This stage establishes the pure timeline contract and its unit-test coverage. It
 - The two release workflows run this browser gate after the existing range smoke.
 
 This stage proves UI wiring only when the browser workflow is green. It does not replace the legacy effects path, establish Cesium 3D parity with Atomic Bombs 3.4, clear legacy audio/assets, or authorize a release. The next stage is a source-attributed, presentation-only Cesium renderer with mobile fallback tests, followed by a staged replacement of the legacy path.
+
+
+## Stage 4 — Cesium 3D visual-preview layer
+
+**Status:** integrated as a separate Cesium data source; multi-platform QA pending on this commit.  
+**Visual scope:** normalized artistic channels only; no real-world scale or physical-effect outputs.
+
+- `src/game/client/atomicBombsPreview.js` now mounts five Cesium entities (core, column, cloud cap, ground haze and an outline ring) in a dedicated `CustomDataSource` named `atomic-bombs-visual-preview`.
+- The entities are sampled from the same absolute-time normalized timeline as the 2D canvas; both views stay synchronized during play, pause, seek, reverse and replay.
+- The preview is shown only when the test-range panel and preview disclosure are open and a location has been selected. Closing/collapsing hides the Cesium data source; destroying the panel removes it.
+- All sizes are arbitrary artistic display units in the preview layer. They are not measured or derived blast dimensions, damage radii, thermal values or physics.
+- `scripts/atomic-bombs-preview-smoke.mjs` now checks the selected-city anchor, five live Cesium entities, valid positions/geometries, collapse/reopen visibility and the mobile viewport.
+- Both release workflows already include this test and will rerun against the new commit.
+
+This is a visual integration milestone only. It does not replace the existing test effect renderer, clear legacy media rights, or establish full upstream visual parity. Browser/Android/Windows regressions must pass before considering the stage complete.
