@@ -538,6 +538,7 @@ export function createAtomicBombsPreview({ root, viewer }) {
     setLocation(point) {
       cameraController.setCenter(point);
       globePreview.setCenter(point);
+      render();
     },
     setVisible(visible) { globePreview.setPanelVisible(visible); },
     snapshot() {
