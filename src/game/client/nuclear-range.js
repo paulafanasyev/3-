@@ -7,6 +7,7 @@ import { blastShapeAt } from './nuclearVolumetrics.js';
 import { nuclearBanFor, NUKE_BAN_ERROR } from '../nuclearBan.js';
 import { errorText } from '../i18n/ru.js';
 import { SHAME_EVENT, isShamed, triggerShame } from './shame.js';
+import { createAtomicBombsPreview } from './atomicBombsPreview.js';
 
 const BOMBS = [
   { id: 'fat-man', name: 'Толстяк (Fat Man)', country: 'США', year: '1945', yieldKt: 21, kind: 'Плутониевая атомная бомба' },
@@ -123,6 +124,8 @@ export function createNuclearRange({ root, viewer, layers, onOpen = () => {}, on
     <div class="k-nrange-muted">Полёт над городом: W/S — вперёд-назад, A/D — вбок, Q/E — разворот, Z/X — вниз/вверх, Shift — ускорение. Колесо мыши — зум от 1 м до всего диска Земли, тот же шаг у кнопок «+» и «−» на карте. Пока полигон открыт, интерфейс партии скрыт, а любое движение камеры или колеса перебивает авто-наводку кадра.</div>
   `;
   root.appendChild(panel);
+  const atomicBombsPreview = createAtomicBombsPreview({ root: panel });
+  panel.insertBefore(atomicBombsPreview.element, panel.querySelector('label'));
 
   // Пищалка правила. Вне панели она держится специально: панель скроллится и
   // живёт справа, а запрет игрок должен увидеть по центру экрана ровно в тот
@@ -431,6 +434,7 @@ export function createNuclearRange({ root, viewer, layers, onOpen = () => {}, on
     destroy() {
       window.removeEventListener(SHAME_EVENT, onShame);
       handler.destroy();
+      atomicBombsPreview.destroy();
       clearTimeout(toastTimer);
       root.classList.remove('k-cinema');
       trigger.remove();

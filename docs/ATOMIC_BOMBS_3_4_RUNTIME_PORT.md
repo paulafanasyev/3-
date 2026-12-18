@@ -30,3 +30,19 @@ It intentionally contains no explosive yield, thermal output, physical radii, pr
 ## Verification boundary
 
 This stage establishes the pure timeline contract and its unit-test coverage. It does not yet wire the contract into the Cesium renderer or replace the legacy UI. Production rendering, camera/replay controls, mobile performance and the Windows package must be checked on a later common candidate SHA.
+
+
+## Stage 3 — browser visual-preview integration
+
+**Status:** implemented in the UI; browser QA pending on the PR candidate SHA.  
+**Cesium 3D integration:** NOT PROVEN.
+
+- `src/game/client/atomicBombsPreview.js` mounts a self-contained preview inside the test-range panel.
+- The preview samples `DEFAULT_VISUAL_TIMELINE` using the absolute scene-time contract and drives the deterministic playback reducer.
+- Controls: play/pause, replay, absolute seek, signed review speed, loop and cinema flag.
+- The canvas is an artistic 2D composition driven only by normalized channels. It does not calculate physical effects, location, dimensions, yield, damage or other operational parameters.
+- Closing the details panel pauses playback; destroying the range removes the component and cancels its animation frame.
+- `scripts/atomic-bombs-preview-smoke.mjs` verifies playback, pause, seek, option wiring and the 390px mobile layout in Chromium.
+- The two release workflows run this browser gate after the existing range smoke.
+
+This stage proves UI wiring only when the browser workflow is green. It does not replace the legacy effects path, establish Cesium 3D parity with Atomic Bombs 3.4, clear legacy audio/assets, or authorize a release. The next stage is a source-attributed, presentation-only Cesium renderer with mobile fallback tests, followed by a staged replacement of the legacy path.
