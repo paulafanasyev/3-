@@ -8,6 +8,10 @@ import {
   reduceVisualPlayback,
   VISUAL_PLAYBACK_RATES,
 } from './atomicBombsPlayback.js';
+import {
+  createObservationCameraController,
+  OBSERVATION_CAMERA_PRESETS,
+} from './atomicBombsCamera.js';
 
 const WIDTH = 720;
 const HEIGHT = 360;
@@ -297,6 +301,42 @@ export function createAtomicBombsPreview({ root, viewer }) {
     throw new TypeError('Preview root must be a DOM element');
   }
   let state = createVisualPlaybackState(DEFAULT_VISUAL_TIMELINE.durationMs);
+  const cameraController = createObservationCameraController({
+    capture() {
+      return {
+        position: viewer.camera.positionWC.clone(),
+        direction: viewer.camera.directionWC.clone(),
+        up: viewer.camera.upWC.clone(),
+      };
+    },
+    applyPreset(mode, point, preset) {
+      viewer.camera.setView({
+        destination: Cesium.Cartesian3.fromDegrees(point.lon, point.lat, preset.height),
+        orientation: {
+          heading: preset.heading,
+          pitch: preset.pitch,
+          roll: preset.roll,
+        },
+      });
+      viewer.scene.requestRender();
+    },
+    restore(pose) {
+      viewer.camera.setView({
+        destination: pose.position,
+        orientation: { direction: pose.direction, up: pose.up },
+      });
+      viewer.scene.requestRender();
+    },
+  });
+  const cameraSnapshot = () => {
+    const camera = cameraController.snapshot();
+    return Object.freeze({
+      ...camera,
+      height: Number.isFinite(viewer.camera.positionCartographic?.height)
+        ? viewer.camera.positionCartographic.height
+        : null,
+    });
+  };
   const globePreview = createGlobePreview(viewer, () => sampleVisualTimeline(DEFAULT_VISUAL_TIMELINE, state.timeMs).channels);
 
   const style = document.createElement('style');
@@ -313,6 +353,10 @@ export function createAtomicBombsPreview({ root, viewer }) {
     '.k-ab-preview__options label{display:flex;align-items:center;gap:6px;margin:0;font-size:11px}',
     '.k-ab-preview__options select{width:auto;min-width:82px;padding:5px}',
     '.k-ab-preview__options input[type=checkbox]{width:auto;padding:0}',
+    '.k-ab-preview__camera{display:flex;flex-wrap:wrap;align-items:center;gap:7px}',
+    '.k-ab-preview__camera button{min-width:68px}',
+    '.k-ab-preview__camera button[aria-pressed=true]{border-color:rgba(228,183,112,.85);background:rgba(120,82,35,.42)}',
+    '.k-ab-preview__camera-status{margin:0;color:#aebbd0;font-size:10px}',
     '.k-ab-preview__note{margin:0;color:#9baabd;font-size:10px;line-height:1.35}',
     '.k-ab-preview.is-cinema canvas{border-color:rgba(228,183,112,.75)}',
   ].join('');
@@ -336,6 +380,13 @@ export function createAtomicBombsPreview({ root, viewer }) {
     '<label><input type="checkbox" data-preview-loop> Цикл</label>',
     '<label><input type="checkbox" data-preview-cinema> Кино-режим</label>',
     '</div>',
+    '<div class="k-ab-preview__camera" role="group" aria-label="Ракурс камеры наблюдения">',
+    '<button type="button" data-preview-camera="overview" aria-pressed="false">План</button>',
+    '<button type="button" data-preview-camera="observer" aria-pressed="false">Наблюдение</button>',
+    '<button type="button" data-preview-camera="cinema" aria-pressed="false">Киноракурс</button>',
+    '<button type="button" data-preview-camera="restore" aria-pressed="false">Вернуть</button>',
+    '</div>',
+    '<p class="k-ab-preview__camera-status" data-preview-camera-status role="status" aria-live="polite">Ракурсы доступны после выбора города.</p>',
     '<p class="k-ab-preview__note">Тестовая художественная композиция на нормированных визуальных каналах. Она не рассчитывает физические параметры и не задаёт реальный масштаб.</p>',
     '</div>',
     '</details>',
@@ -359,6 +410,8 @@ export function createAtomicBombsPreview({ root, viewer }) {
   const loop = element.querySelector('[data-preview-loop]');
   const cinema = element.querySelector('[data-preview-cinema]');
   const timeLabel = element.querySelector('[data-preview-time]');
+  const cameraStatus = element.querySelector('[data-preview-camera-status]');
+  const cameraButtons = [...element.querySelectorAll('[data-preview-camera]')];
 
   let frameId = 0;
   let previousFrameTime = null;
@@ -379,6 +432,22 @@ export function createAtomicBombsPreview({ root, viewer }) {
     playButton.textContent = state.playing ? 'Пауза' : 'Воспроизвести';
     element.dataset.previewTimeMs = String(Math.round(state.timeMs));
     element.dataset.previewPlaying = String(state.playing);
+    const cameraState = cameraController.snapshot();
+    const cameraLabels = {
+      original: 'Исходный ракурс камеры восстановлен.',
+      overview: 'План: общий вид выбранной точки.',
+      observer: 'Наблюдение: наклонный обзор выбранной точки.',
+      cinema: 'Киноракурс: низкий художественный ракурс.',
+    };
+    for (const button of cameraButtons) {
+      const mode = button.dataset.previewCamera;
+      button.disabled = !cameraState.center
+        || (mode === 'restore' && cameraState.mode === 'original');
+      button.setAttribute('aria-pressed', String(mode === cameraState.mode));
+    }
+    cameraStatus.textContent = cameraState.center
+      ? (cameraLabels[cameraState.mode] || 'Выберите ракурс камеры.')
+      : 'Ракурсы доступны после выбора города.';
   };
 
   const advance = (now) => {
@@ -439,6 +508,18 @@ export function createAtomicBombsPreview({ root, viewer }) {
     render();
   });
 
+  for (const button of cameraButtons) {
+    button.addEventListener('click', () => {
+      try {
+        if (button.dataset.previewCamera === 'restore') cameraController.restore();
+        else cameraController.setPreset(button.dataset.previewCamera);
+        render();
+      } catch (error) {
+        cameraStatus.textContent = error.message || 'Не удалось изменить ракурс камеры.';
+      }
+    });
+  }
+
   details.addEventListener('toggle', () => {
     globePreview.setDetailsVisible(details.open);
     if (!details.open && state.playing) {
@@ -452,15 +533,23 @@ export function createAtomicBombsPreview({ root, viewer }) {
 
   return {
     element,
-    setLocation(point) { globePreview.setCenter(point); },
+    setLocation(point) {
+      cameraController.setCenter(point);
+      globePreview.setCenter(point);
+    },
     setVisible(visible) { globePreview.setPanelVisible(visible); },
     snapshot() {
-      return Object.freeze({ ...state, globe: globePreview.snapshot() });
+      return Object.freeze({
+        ...state,
+        globe: globePreview.snapshot(),
+        camera: cameraSnapshot(),
+      });
     },
     destroy() {
       if (destroyed) return;
       destroyed = true;
       stopFrame();
+      cameraController.destroy();
       globePreview.destroy();
       element.remove();
       style.remove();
