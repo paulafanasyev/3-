@@ -86,3 +86,54 @@ For every later integration, extend this table with the exact source path, blob 
 5. After the coherent port is complete, run Browser/Cesium, Android emulator/Chrome and Windows regressions on the same candidate SHA.
 
 **Current gate:** inventory recorded; no source-based runtime port, asset clearance, cross-platform QA or release is claimed by this change.
+
+
+## Stage 2 — path-level port map (2026-12-20)
+
+**Live ref check before this update**
+
+- Kupol `main`: `07823ed2e369a5121cd8e7722393fa0badf884c6`.
+- Atomic Bombs upstream `main`: `7608d572675e5914dabf0e80f65ffc2593d24f78`.
+- The two refs currently resolve to the same SHAs recorded in Stage 1. No upstream source was copied in this stage.
+
+### Verified source-to-target map
+
+| Upstream source at pinned SHA | Verified source blob SHA | Browser/Cesium responsibility | Kupol destination / existing evidence | Status |
+|---|---|---|---|---|
+| `games/atomic-bombs/project.godot` | `98b81858ec4913989d1f63a352378dd0d326481f` | Translate app configuration and global visual state; do not emulate Godot autoload/runtime | New `src/kupol-range/` module boundary to be created in a later implementation stage | MAPPED |
+| `games/atomic-bombs/scripts/core/game.gd` | `08a811fccf018a57a4b1c1d75b06c6bc7a510bf7` | Settings/state contract only: locale, quality, time-of-day, pause, time scale, HUD and film-grain preferences | New browser-native `src/kupol-range/core/viewer-state.js` (proposed) | SELECTED FOR FIRST CODE PORT |
+| `games/atomic-bombs/scenes/main.tscn` and `scenes/*test.tscn` | Per-file blob SHAs not yet collected | Compose Cesium primitives, post-process stages and browser panels; no TSCN execution | New `src/kupol-range/scene/` (proposed) | PATH FAMILY MAPPED; individual scene review pending |
+| `games/atomic-bombs/scripts/video/**` | Per-file blob SHAs not yet collected | Observer camera presets, smooth camera transitions, Cinema shot state | New `src/kupol-range/camera/` (proposed) | PATH FAMILY MAPPED |
+| `games/atomic-bombs/scripts/fx/**`, `scripts/physics/**`, `scripts/world/**` | Per-file blob SHAs not yet collected | Educational visual event timeline and non-operational environment response; WebGL/Cesium implementation | New `src/kupol-range/effects/` (proposed) | PATH FAMILY MAPPED |
+| `games/atomic-bombs/shaders/**` | Per-file blob SHAs not yet collected | Rewrite selected effects as WebGL-compatible GLSL/material stages and capability fallbacks | New `src/kupol-range/rendering/` (proposed) | PATH FAMILY MAPPED |
+| `games/atomic-bombs/scripts/ui/**`, `scripts/tools/**` | Per-file blob SHAs not yet collected | Browser HUD, profile selection, pause, playback and Cinema controls | New `src/kupol-range/ui/` (proposed) | PATH FAMILY MAPPED |
+| `games/atomic-bombs/data/**`, `data/profiles_v2/**` | Per-file blob SHAs not yet collected | Historical/educational display metadata and visual-only profile parameters; exclude operational employment data | New `src/kupol-range/data/` (proposed) | RIGHTS + DATA REVIEW REQUIRED |
+| `games/atomic-bombs/scripts/audio/**`, `docs/v2/SOUND_SOURCES.md` | Per-file blob SHAs not yet collected | Browser audio controls and only individually cleared or newly synthesized sounds | New `src/kupol-range/audio/` (proposed) | NOT APPROVED pending per-file rights review |
+
+### Legacy Kupol implementation boundary
+
+The existing nuclear game core is on open PR #2 branch `feat/nuclear-stage2-core`, not on the current `main` tree. It is retained as compatibility/regression evidence only, not selected as the new visual architecture.
+
+Verified PR #2 file blobs at head `9e66fcaf490bdd081fe4816af6aa5acbe4295173`:
+
+- `src/nuclear/game.js`: `6acb98f8d8b5ecc6158f17ba770017b970681d15`
+- `src/nuclear/session.js`: `ef9ef08f8c19b42b32e37b5509d3bab7d935e45b`
+- `src/nuclear/units.js`: `e685fdc8eb8c653b2b8bad4e7bd4340966740729`
+- `src/nuclear/ai.js`: `bfdc6c93c6c17ff0bf2de3b3cfe886f45f1806ab`
+
+Those files describe a strategic launch/defence game loop. They are explicitly excluded from the source-based Atomic Bombs visual port. Their abstract data and test fixtures may be consulted only for compatibility checks; no operational targeting or weapon-employment mechanics are to be imported into the educational range.
+
+### First implementation slice chosen
+
+The first code port will be the non-operational viewer preference/state contract from `scripts/core/game.gd`: language, quality tier, time-of-day presentation, pause, playback speed, HUD visibility and visual comfort toggles. It will not import weapon selection, range, azimuth, launch commands, targeting, or physical-effect calculation logic.
+
+Acceptance criteria for that later code stage:
+
+1. Pure JavaScript module with immutable defaults and validated setters.
+2. Deterministic serialization/restore with schema version.
+3. Unit tests for valid values, invalid values, defaults and round-trip restore.
+4. No Cesium dependency in the pure state module; renderer consumes its state separately.
+5. Preserve upstream MIT notice if substantial source expression is adapted; otherwise record it as an independently authored behavioral reimplementation and retain the source reference for provenance.
+6. No non-code assets copied.
+
+This mapping is a planning artifact only. It does not claim the viewer-state module or any visual subsystem has been ported.
