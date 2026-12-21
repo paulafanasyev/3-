@@ -137,3 +137,27 @@ Acceptance criteria for that later code stage:
 6. No non-code assets copied.
 
 This mapping is a planning artifact only. It does not claim the viewer-state module or any visual subsystem has been ported.
+
+
+## Stage 3 — browser-native viewer state contract (2026-12-21)
+
+**Source pin revalidated before implementation**
+
+- Atomic Bombs upstream `main`: `7608d572675e5914dabf0e80f65ffc2593d24f78`.
+- Selected source: `games/atomic-bombs/scripts/core/game.gd`; blob SHA `08a811fccf018a57a4b1c1d75b06c6bc7a510bf7`.
+- Kupol feature parent: `4dc9cdbce4c3ef357d8e47fc207e49aeaa8fad2c`.
+
+### Implemented browser module
+
+- `src/kupol-range/core/viewer-state.js` defines immutable defaults and validated updates for language, quality, time-of-day presentation, pause, playback rate, HUD, film grain, high clouds and automatic quality.
+- State serialization is versioned (`schemaVersion: 1`) and restore rejects malformed JSON, unknown schemas and incomplete/invalid fields.
+- `src/kupol-range/core/viewer-state.test.mjs` covers defaults, immutability, update behavior, round-trip persistence, invalid inputs and exclusion of weapon/range/azimuth fields.
+- The module is independent of Cesium so the renderer can consume the state without coupling persistence to the rendering engine.
+
+### Source and license boundary
+
+This module is an independently authored behavioral reimplementation of a narrow, non-operational viewer-preference contract. No GDScript, Godot scene, shader, model, texture, audio or other upstream asset is copied. The exact upstream source commit and blob SHA are recorded above and in the module header. No new third-party material was integrated; `THIRD_PARTY_NOTICES.md` is unchanged. The source code's MIT terms remain recorded in this inventory; the module does not claim that MIT applies to any upstream non-code asset.
+
+### Stage status
+
+Implementation and focused test source added. CI execution on this commit is required before this stage can be marked PASS. No Cesium UI wiring or full port is claimed.
