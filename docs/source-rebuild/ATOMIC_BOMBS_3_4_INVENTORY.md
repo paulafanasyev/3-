@@ -161,3 +161,14 @@ This module is an independently authored behavioral reimplementation of a narrow
 ### Stage status
 
 Implementation and focused test source added. CI execution on this commit is required before this stage can be marked PASS. No Cesium UI wiring or full port is claimed.
+
+
+## Stage 4 — strict persisted-state restoration (2026-12-22)
+
+The previous CI run exposed one deterministic defect in the new viewer-state contract: `restoreViewerState()` delegated to the partial-overrides constructor, which filled missing persisted fields from defaults. This contradicted the documented complete-envelope requirement.
+
+The restore path now validates that the payload is a plain object and contains every schema field before constructing the immutable state. Tests cover null/array payloads, incomplete payloads and unknown payload fields. The defaults-based constructor remains intentionally partial for new-state creation; only persisted-envelope restoration requires completeness.
+
+No upstream source or assets were copied in this correction. The behavior reference remains Atomic Bombs upstream main `7608d572675e5914dabf0e80f65ffc2593d24f78`, source `games/atomic-bombs/scripts/core/game.gd`, blob `08a811fccf018a57a4b1c1d75b06c6bc7a510bf7`.
+
+CI on the resulting commit is required before this correction is marked PASS.

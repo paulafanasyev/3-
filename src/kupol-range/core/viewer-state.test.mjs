@@ -61,6 +61,9 @@ test('rejects incorrect boolean types and malformed state envelopes', () => {
   assert.throws(() => restoreViewerState('{broken'), /valid JSON/);
   assert.throws(() => restoreViewerState({ schemaVersion: 2, state: {} }), /Unsupported viewer state schema/);
   assert.throws(() => restoreViewerState({ schemaVersion: 1, state: { paused: false } }), /Missing viewer state field/);
+  assert.throws(() => restoreViewerState({ schemaVersion: 1, state: null }), /Viewer state payload must be an object/);
+  assert.throws(() => restoreViewerState({ schemaVersion: 1, state: [] }), /Viewer state payload must be an object/);
+  assert.throws(() => restoreViewerState({ schemaVersion: 1, state: { ...VIEWER_STATE_DEFAULTS, extra: true } }), /Unknown viewer state field/);
 });
 
 test('does not accept operational range or weapon fields', () => {

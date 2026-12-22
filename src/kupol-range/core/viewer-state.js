@@ -110,5 +110,11 @@ export function restoreViewerState(serialized) {
   if (envelope.schemaVersion !== VIEWER_STATE_SCHEMA_VERSION) {
     throw new RangeError(`Unsupported viewer state schema: ${String(envelope.schemaVersion)}`);
   }
+  assertPlainObject(envelope.state, 'Viewer state payload');
+  for (const key of STATE_KEYS) {
+    if (!Object.hasOwn(envelope.state, key)) {
+      throw new RangeError('Missing viewer state field: ' + key);
+    }
+  }
   return createViewerState(envelope.state);
 }
