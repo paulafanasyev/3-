@@ -518,7 +518,14 @@ try {
   );
   console.log(`ADB forwards: ${adb(['forward', '--list'])}`);
 
-  browser = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9222', defaultViewport: null });
+  browser = await puppeteer.connect({
+    browserURL: 'http://127.0.0.1:9222',
+    defaultViewport: null,
+    // Android Chrome + SwiftShader can stall a single CDP Runtime call while
+    // Cesium is compiling/rendering; keep this transport timeout above the
+    // smoke test's explicit per-condition timeouts so those remain authoritative.
+    protocolTimeout: 300_000,
+  });
   const pages = await browser.pages();
   const targets = browser.targets();
   const attachableTargets = targets.filter((target) => (
