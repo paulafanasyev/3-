@@ -172,3 +172,29 @@ The restore path now validates that the payload is a plain object and contains e
 No upstream source or assets were copied in this correction. The behavior reference remains Atomic Bombs upstream main `7608d572675e5914dabf0e80f65ffc2593d24f78`, source `games/atomic-bombs/scripts/core/game.gd`, blob `08a811fccf018a57a4b1c1d75b06c6bc7a510bf7`.
 
 CI on the resulting commit is required before this correction is marked PASS.
+
+
+## Stage 5 — browser-native Cesium observer camera controller (2026-12-24)
+
+**Upstream main revalidated before the port**
+
+- Atomic Bombs 3.4 main: `7608d572675e5914dabf0e80f65ffc2593d24f78`.
+- `games/atomic-bombs/scripts/video/replay_camera.gd`: blob `cef96ac28d52187feb19a763fc64e3fa6ebf95ae`.
+- `games/atomic-bombs/scripts/video/video_director.gd`: blob `41ecbc9d71cd80b7a50de8bc9df0f4c0cf07aabe`.
+- `games/atomic-bombs/scripts/video/video_cameras.gd`: blob `ec4bf119565d91308c223001142350491d1ae2df`.
+
+### Implemented Kupol module
+
+- `src/kupol-range/camera/cesium-camera-controller.js` introduces three observer modes: `overview`, `free`, and `cinematic`.
+- Overview and cinematic poses are injected by the browser application as Cesium-compatible world-coordinate camera presets; the module contains no fixed real-world site coordinates or target/weapon framing logic.
+- Mode changes use Cesium `Camera.flyTo` with a fixed-duration smoothstep easing function, or `Camera.setView` for zero-duration transitions.
+- Camera snapshots are versioned, immutable and JSON-compatible. They capture world position, direction, up vector, and supported perspective-frustum fields.
+- Restore validates the entire snapshot envelope, cancels an active flight, restores the pose and lens values, and reapplies lens values when an animated flight completes.
+- Free mode cancels camera flight and leaves the observer at the current pose.
+- `src/kupol-range/camera/cesium-camera-controller.test.mjs` covers modes, transitions, snapshot/restore, lens restoration, validation and deterministic easing. The repository unit-test runner discovers `.test.mjs` files recursively under `src/`.
+
+### Port boundary and rights
+
+This is an independently authored browser/Cesium implementation informed by the recorded observer behavior only. No GDScript, Godot scene, shader, model, texture, audio or other upstream file was copied. The upstream camera code's target-anchor selection, overpressure framing, and operationally oriented subject selection are deliberately excluded. No third-party material is imported. The existing per-file asset review and the separation between the two upstream provenance chains remain in force.
+
+**Stage status:** code and focused tests added; CI on the resulting feature SHA is required before PASS. The controller is not yet wired into the production Kupol page; application lifecycle/HUD integration is a later stage. No full camera-system port or release is claimed.
