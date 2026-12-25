@@ -198,3 +198,29 @@ CI on the resulting commit is required before this correction is marked PASS.
 This is an independently authored browser/Cesium implementation informed by the recorded observer behavior only. No GDScript, Godot scene, shader, model, texture, audio or other upstream file was copied. The upstream camera code's target-anchor selection, overpressure framing, and operationally oriented subject selection are deliberately excluded. No third-party material is imported. The existing per-file asset review and the separation between the two upstream provenance chains remain in force.
 
 **Stage status:** code and focused tests added; CI on the resulting feature SHA is required before PASS. The controller is not yet wired into the production Kupol page; application lifecycle/HUD integration is a later stage. No full camera-system port or release is claimed.
+
+
+## Stage 6 — production Kupol observer-camera integration (2026-12-25)
+
+**Upstream pin revalidated before this stage**
+
+- Atomic Bombs 3.4 upstream `main`: `7608d572675e5914dabf0e80f65ffc2593d24f78`.
+- `games/atomic-bombs/scripts/video/replay_camera.gd`: blob `cef96ac28d52187feb19a763fc64e3fa6ebf95ae`.
+- `games/atomic-bombs/scripts/video/video_director.gd`: blob `41ecbc9d71cd80b7a50de8bc9df0f4c0cf07aabe`.
+- `games/atomic-bombs/scripts/video/video_cameras.gd`: blob `ec4bf119565d91308c223001142350491d1ae2df`.
+
+### Production integration
+
+- `src/game/client/nuclear-range.js` now imports the browser-native `CesiumCameraController` and creates scene-relative observer presets for the selected educational scene.
+- The production range panel exposes three camera modes: overview, cinematic and free. Mode changes operate on the actual Cesium Viewer camera; free mode cancels the current flight.
+- Existing range framing now routes through the controller rather than calling `flyToBoundingSphere` directly. The mode selector remains authoritative for subsequent scene framing.
+- New `src/kupol-range/camera/observer-presets.js` derives overview/cinematic poses from the selected scene centre and visual radius. It contains no fixed real-world site coordinates, target anchors or operational subject selection.
+- `scripts/nuclear-range-browser-smoke.mjs` exercises all three modes against the production viewer and checks the QA probe's live controller mode.
+
+### Verification and rights boundary
+
+- Focused tests verify that both poses point at the selected scene, form an orthonormal view basis, are distinct and reject invalid inputs.
+- No upstream GDScript, Godot scene, shader or non-code asset is copied. This is an independent JavaScript/Cesium adaptation of observer-mode behavior; the exact upstream commit and source blob SHAs are recorded above.
+- No new material or audio is imported. Existing per-file asset restrictions remain unchanged; uncleared third-party content stays NOT PROVEN.
+
+**Stage status:** implementation committed; focused and cross-platform CI must complete on this exact Kupol SHA before this stage is marked PASS. This is one completed integration slice, not the complete Atomic Bombs port or a release.
