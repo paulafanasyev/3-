@@ -224,3 +224,21 @@ This is an independently authored browser/Cesium implementation informed by the 
 - No new material or audio is imported. Existing per-file asset restrictions remain unchanged; uncleared third-party content stays NOT PROVEN.
 
 **Stage status:** implementation committed; focused and cross-platform CI must complete on this exact Kupol SHA before this stage is marked PASS. This is one completed integration slice, not the complete Atomic Bombs port or a release.
+
+
+## Stage 7 — deterministic browser playback transport (2026-12-25)
+
+**Upstream reference pinned before this stage:** `main` at `7608d572675e5914dabf0e80f65ffc2593d24f78`.
+
+| Upstream behavior reference | Exact blob SHA | Kupol adaptation |
+|---|---|---|
+| `games/atomic-bombs/scripts/video/video_director.gd` | `41ecbc9d71cd80b7a50de8bc9df0f4c0cf07aabe` | Deterministic transport contract: pause, resume, bounded seek, rate and end-stop |
+| `games/atomic-bombs/scripts/video/replay_camera.gd` | `cef96ac28d52187feb19a763fc64e3fa6ebf95ae` | Versioned immutable playback snapshot and validated restore |
+
+Kupol implementation:
+- `src/kupol-range/core/playback-timeline.js`
+- `src/kupol-range/core/playback-timeline.test.mjs`
+
+This stage adds a host-driven deterministic timeline primitive. It does not claim that the full Cinema director, camera replay, visual simulation clock, sound synchronization or production transport UI is integrated. The browser host must explicitly connect `advance(deltaSeconds)` to its animation loop and apply the returned time to visual state in a later stage.
+
+No upstream code or non-code assets were copied. The new implementation is independently authored against the behavior inventory; no new license grant is inferred. No weapon, targeting, placement or operational data is represented.
