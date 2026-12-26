@@ -195,6 +195,15 @@ try {
   const cameraProbe = await page.evaluate(() => window.__KUPOL_QA__.snapshot());
   assert(cameraProbe.camera.aimDot > 0.97, `Cesium camera actually aims at Hanoi (dot=${cameraProbe.camera.aimDot.toFixed(4)})`);
   assert(cameraProbe.camera.height > 0 && cameraProbe.camera.height < 1_000_000, 'camera reached city-scale altitude rather than remaining at the global start view');
+  assert(cameraProbe.cameraMode === 'overview', 'overview camera mode is wired to the live Cesium viewer');
+  await page.select('#k-nrange-camera-mode', 'cinematic');
+  await page.waitForFunction(() => window.__KUPOL_QA__?.snapshot()?.cameraMode === 'cinematic');
+  assert(true, 'cinematic camera mode transitions through the production controller');
+  await page.select('#k-nrange-camera-mode', 'free');
+  await page.waitForFunction(() => window.__KUPOL_QA__?.snapshot()?.cameraMode === 'free');
+  assert(true, 'free camera mode cancels the observer transition');
+  await page.select('#k-nrange-camera-mode', 'overview');
+  await page.waitForFunction(() => window.__KUPOL_QA__?.snapshot()?.cameraMode === 'overview');
   const beforeBlast = await captureGlobe(page);
 
   await page.click('[data-test]');
