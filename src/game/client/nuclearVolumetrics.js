@@ -10,6 +10,7 @@
 // бомбы (top_keys / cap_d_keys / head_appear_s / fb_fade_s / stem_delay …), поэтому кадр
 // можно проверить и без браузера.
 import * as Cesium from 'cesium';
+import { createPlaybackTimeline } from '../../kupol-range/core/playback-timeline.js';
 import { overpressurePsi, positivePhaseSeconds, radiusForPressurePsi, shockArrivalSeconds, shockRadiusM } from './nuclearBlastModel.js';
 
 // Оптическая толщина сжатого слоя перед фронтом: 0.15·c₀·t⁺ (fx_layers.gd::ShockLayer).
@@ -1536,6 +1537,9 @@ export function createNuclearVolumetrics({
   const life = Number.isFinite(lifeSeconds)
     ? lifeSeconds
     : clamp(timing.tFull / rate, 40, 200);
+  // One deterministic clock drives the rendered age of this volumetric pass.
+  const playbackTimeline = createPlaybackTimeline({ duration: life, paused: false });
+  let lastPlaybackFrameMs = performance.now();
 
   const uniforms = {
     // Локальная система шейдера — (восток, вверх, север): все SDF источника
@@ -1707,8 +1711,11 @@ export function createNuclearVolumetrics({
       }
     }
     prevFrameMs = nowMs;
-    const ageReal = Math.max(0, (performance.now() - startedAt) / 1000);
-    if (ageReal > life) {
+    const playbackNowMs = performance.now();
+    const playbackDelta = Math.max(0, (playbackNowMs - lastPlaybackFrameMs) / 1000);
+    lastPlaybackFrameMs = playbackNowMs;
+    const ageReal = playbackTimeline.advance(playbackDelta).time;
+    if (ageReal >= life && playbackTimeline.snapshot().paused) {
       destroy();
       onDone();
       return;
@@ -1884,6 +1891,13 @@ export function createNuclearVolumetrics({
     // решения знаков марш всегда выглядел бы «не рисующим».
     shown: () => !removed && !!stage,
     state: () => lastState,
+    playback: Object.freeze({
+      snapshot: () => playbackTimeline.snapshot(),
+      pause: () => { const state = playbackTimeline.pause(); scene.requestRender?.(); return state; },
+      play: () => { lastPlaybackFrameMs = performance.now(); const state = playbackTimeline.play(); scene.requestRender?.(); return state; },
+      seek: (seconds) => { const state = playbackTimeline.seek(seconds); lastPlaybackFrameMs = performance.now(); scene.requestRender?.(); return state; },
+      setRate: (nextRate) => playbackTimeline.setRate(nextRate),
+    }),
     durationSeconds: life,
     timeScale: rate,
   };

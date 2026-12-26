@@ -242,3 +242,10 @@ Kupol implementation:
 This stage adds a host-driven deterministic timeline primitive. It does not claim that the full Cinema director, camera replay, visual simulation clock, sound synchronization or production transport UI is integrated. The browser host must explicitly connect `advance(deltaSeconds)` to its animation loop and apply the returned time to visual state in a later stage.
 
 No upstream code or non-code assets were copied. The new implementation is independently authored against the behavior inventory; no new license grant is inferred. No weapon, targeting, placement or operational data is represented.
+
+
+## Stage 8 — Cesium volumetric playback integration (2026-12-26)
+
+Upstream main pinned: `7608d572675e5914dabf0e80f65ffc2593d24f78`. Reviewed behavior references: `video_director.gd` blob `41ecbc9d71cd80b7a50de8bc9df0f4c0cf07aabe`; `replay_camera.gd` blob `cef96ac28d52187feb19a763fc64e3fa6ebf95ae`. Rights documents checked: `games/atomic-bombs/CREDITS_RU.md` (`77a60b34da2472e500c21b7dc42c227ed10ce31a`), `CREDITS.md` (`1dc62bc5cdccc24e035cb463ee950839b40c2a52`), `docs/v2/MATERIALS_V2.md` (`337d344dd73e67b48df7a8a3867c17cc8b9a7f60`), `docs/v2/SOUND_SOURCES.md` (`d078ed4b06071b23a1166c4c39f8bdc6006d20a6`), and `NOTICE.md` (`62897d35d3b7f097aef60f382f47d487be2fe850`).
+
+The Cesium volumetric pass now takes its visual age from the deterministic browser timeline. The returned controller exposes pause, resume, bounded seek, rate selection and immutable snapshots. Seek/resume request a Cesium render and reset the frame-time anchor. Scope is the volumetric pass only: full range, camera, shockwave, sound and Cinema are not yet unified. No upstream code or non-code assets were copied; no sound/material files were added. Third-party rights remain governed by their individual source terms.
