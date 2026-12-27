@@ -665,8 +665,15 @@ try {
   try {
     await waitFor(async () => {
       const dimensions = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
-      return dimensions.width > dimensions.height ? dimensions : null;
-    }, 'Android landscape rotation', 30_000);
+      // Android WebView/Chrome can briefly report a landscape width with the
+      // previous portrait height while the display and visual viewport settle.
+      // Do not accept that transient 764x248 layout as a completed rotation.
+      return dimensions.width > dimensions.height
+        && dimensions.width > 250
+        && dimensions.height > 250
+        ? dimensions
+        : null;
+    }, 'Android landscape rotation with settled viewport', 30_000);
   } catch (error) {
     const diagnostics = [
       'wm size: ' + adb(['shell', 'wm', 'size']),
@@ -690,8 +697,12 @@ try {
   adb(['shell', 'wm', 'user-rotation', 'lock', '0']);
   await waitFor(async () => {
     const dimensions = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
-    return dimensions.height > dimensions.width ? dimensions : null;
-  }, 'Android portrait restoration', 30_000);
+    return dimensions.height > dimensions.width
+      && dimensions.width > 250
+      && dimensions.height > 250
+      ? dimensions
+      : null;
+  }, 'Android portrait restoration with settled viewport', 30_000);
   const turnBeforeReload = await page.evaluate(() => window.__kupol?.state?.turn ?? null);
   assert.ok(Number.isFinite(turnBeforeReload), 'game turn exists before reload');
   await page.reload({ waitUntil: 'domcontentloaded', timeout: 120_000 });
