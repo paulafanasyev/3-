@@ -92,6 +92,7 @@ export function createCinemaShotSequence({ shots } = {}) {
         shotIndex: -1,
         fromMode: null,
         mode: null,
+        transitionSeconds: null,
         progress: 0,
         complete: false,
       });
@@ -110,6 +111,7 @@ export function createCinemaShotSequence({ shots } = {}) {
       shotIndex: index,
       fromMode: previous?.mode ?? shot.mode,
       mode: shot.mode,
+      transitionSeconds: shot.transitionSeconds,
       progress,
       complete: progress >= 1,
     });

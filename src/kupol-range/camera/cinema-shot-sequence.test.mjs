@@ -16,6 +16,13 @@ test('maps playback time to stable observer shot selections', () => {
   assert.equal(sequence.sample(21).mode, 'free');
 });
 
+test('exposes the selected shot transition duration to the camera binding', () => {
+  const sequence = createCinemaShotSequence({ shots });
+  assert.equal(sequence.sample(0).transitionSeconds, 0);
+  assert.equal(sequence.sample(8).transitionSeconds, 2);
+  assert.equal(sequence.samplePlayback({ time: 20 }).transitionSeconds, 1);
+});
+
 test('returns deterministic smooth transition progress at fixed simulation times', () => {
   const sequence = createCinemaShotSequence({ shots });
   assert.equal(sequence.sample(8).progress, 0);
@@ -41,6 +48,7 @@ test('returns an explicit pre-roll state before the first shot', () => {
     shots: [{ at: 2, mode: 'overview', transitionSeconds: 0 }],
   });
   assert.equal(delayed.sample(1).mode, null);
+  assert.equal(delayed.sample(1).transitionSeconds, null);
   assert.equal(delayed.sample(2).mode, 'overview');
 });
 
