@@ -268,3 +268,23 @@ Kupol files:
 The module maps playback time to validated `overview`, `free` and `cinematic` observer modes, with deterministic smooth transition progress. It can sample the immutable playback snapshot directly, so pause and backward seek select the same shot for the same simulation time. The host still must connect the result to CesiumCameraController; this stage does not claim end-to-end Cinema UI integration or camera-path interpolation.
 
 No upstream source code or non-code assets were copied. The adaptation is independently authored and contains no target coordinates, placement data or weapon-control behavior. No license grant for unreviewed upstream assets is inferred.
+
+
+## Stage 10 — Cinema playback-to-camera binding (2026-12-28)
+
+**Source ref checked before adaptation:** Atomic Bombs upstream `main` at `7608d572675e5914dabf0e80f65ffc2593d24f78`.
+
+| Read-only behavior reference | Exact upstream blob SHA | Kupol adaptation |
+|---|---|---|
+| `games/atomic-bombs/scripts/video/video_director.gd` | `41ecbc9d71cd80b7a50de8bc9df0f4c0cf07aabe` | Drive observer shot changes from simulation-time snapshots |
+| `games/atomic-bombs/scripts/video/replay_camera.gd` | `cef96ac28d52187feb19a763fc64e3fa6ebf95ae` | Restore the camera mode corresponding to a saved playback position |
+
+Kupol implementation:
+- `src/kupol-range/camera/cinema-playback-binding.js`
+- `src/kupol-range/camera/cinema-playback-binding.test.mjs`
+
+The binding connects the pure Cinema shot sequence to the Cesium camera controller and the deterministic playback timeline. Normal shot-boundary crossings use the shot's transition duration; discontinuous seek and snapshot restore snap immediately to the time-addressed observer mode, preventing a stale camera flight from continuing after a seek. The host owns the animation loop and calls `sync()` after each timeline advance; this stage does not claim that the production nuclear-range UI or every visual effect is already driven by the same timeline.
+
+Focused tests cover normal advancement, shot-boundary changes, backward seek, seek within a shot, pre-roll, snapshot restore, reset and invalid collaborators. No upstream source code or non-code assets were copied; no MIT/CC BY permission is inferred for unreviewed content. No operational target, placement or weapon-use data is introduced.
+
+**Stage status:** binding and focused tests committed; CI must pass on the resulting Kupol SHA. End-to-end UI wiring, camera path interpolation and unified effect/audio synchronization remain NOT PORTED.
