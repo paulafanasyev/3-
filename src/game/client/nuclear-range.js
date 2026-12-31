@@ -7,6 +7,8 @@ import { blastShapeAt } from './nuclearVolumetrics.js';
 import { nuclearBanFor, NUKE_BAN_ERROR } from '../nuclearBan.js';
 import { errorText } from '../i18n/ru.js';
 import { SHAME_EVENT, isShamed, triggerShame } from './shame.js';
+import { CesiumCameraController } from '../../kupol-range/camera/cesium-camera-controller.js';
+import { createObserverCameraPresets } from '../../kupol-range/camera/observer-presets.js';
 
 const BOMBS = [
   { id: 'fat-man', name: 'Толстяк (Fat Man)', country: 'США', year: '1945', yieldKt: 21, kind: 'Плутониевая атомная бомба' },
@@ -111,6 +113,13 @@ export function createNuclearRange({ root, viewer, layers, onOpen = () => {}, on
     <label for="k-nrange-sound">Звуковая дорожка — библиотека источника</label>
     <select id="k-nrange-sound">${NUCLEAR_AUDIO_SAMPLES.map((sample) => `<option value="${sample.id}">${sample.name}</option>`).join('')}</select>
     <div class="k-nrange-muted">20 пар исходных OGG: фронт взрыва и отложенный гул. Для исторических моделей по умолчанию выбрана наиболее близкая доступная запись.</div>
+    <label for="k-nrange-camera-mode">Режим наблюдения</label>
+    <select id="k-nrange-camera-mode">
+      <option value="overview">Обзор</option>
+      <option value="cinematic">Кинематографический</option>
+      <option value="free">Свободная камера</option>
+    </select>
+    <div class="k-nrange-muted">Режимы управляют только камерой наблюдения; свободный режим отменяет автоматический перелёт.</div>
     <label class="k-nrange-check"><input type="checkbox" data-damage checked> Показывать разрушение города</label>
     <div class="k-nrange-status" data-status>Город не выбран. Можно также указать точку на глобусе.</div>
     <div class="k-nrange-actions">
@@ -146,6 +155,8 @@ export function createNuclearRange({ root, viewer, layers, onOpen = () => {}, on
   const cityQuery = panel.querySelector('#k-nrange-city-query');
   const cityResults = panel.querySelector('#k-nrange-city-results');
   const damageToggle = panel.querySelector('[data-damage]');
+  const cameraModeSelect = panel.querySelector('#k-nrange-camera-mode');
+  let cameraController = null;
   const testButton = panel.querySelector('[data-test]');
   const pickButton = panel.querySelector('[data-pick]');
   let target = null;
@@ -172,6 +183,7 @@ export function createNuclearRange({ root, viewer, layers, onOpen = () => {}, on
         const damageSource = viewer.dataSources.getByName('nuclear-city-damage')[0];
         return {
           target: target ? { ...target, name: targetName } : null,
+          cameraMode: cameraController?.mode ?? 'free',
           camera: {
             longitude: Cesium.Math.toDegrees(cameraPosition.longitude),
             latitude: Cesium.Math.toDegrees(cameraPosition.latitude),
@@ -228,6 +240,18 @@ export function createNuclearRange({ root, viewer, layers, onOpen = () => {}, on
       frameBlast(target.lon, target.lat);
     }
   };
+  cameraModeSelect.addEventListener('change', () => {
+    if (!target) {
+      status.textContent = 'Режим камеры выбран. Сначала укажите город или точку наблюдения.';
+      return;
+    }
+    const bomb = BOMBS.find((item) => item.id === bombSelect.value) ?? BOMBS[0];
+    const profile = sourceBombProfiles.bombs.find((item) => item.id === profileSelect.value) ?? null;
+    const radii = zonesForBomb(profile, bomb.yieldKt).radiiM;
+    const radius = Math.max(radii.light * 1.25, radii.fireball * 1.6, 1500);
+    setObserverCameraMode(target.lon, target.lat, radius, 'overview');
+    onCameraIntent();
+  });
   bombSelect.addEventListener('change', updateBombInfo);
   updateBombInfo();
 
@@ -241,18 +265,25 @@ export function createNuclearRange({ root, viewer, layers, onOpen = () => {}, on
     return radiusM / Math.tan(fovy * 0.5 * 0.85);
   };
 
+  const setObserverCameraMode = (lon, lat, radiusM, fallbackMode = 'overview', duration = 2.6) => {
+    const presets = createObserverCameraPresets({ longitude: lon, latitude: lat, radiusMeters: radiusM });
+    cameraController = new CesiumCameraController(viewer, {
+      presets,
+      initialMode: 'free',
+      transitionSeconds: duration,
+      onModeChange: (mode) => { cameraModeSelect.value = mode; },
+    });
+    const mode = cameraModeSelect.value || fallbackMode;
+    cameraController.setMode(mode, { duration });
+    return mode;
+  };
+
   const frameBlast = (lon, lat) => {
     const bomb = BOMBS.find((item) => item.id === bombSelect.value) ?? BOMBS[0];
     const profile = sourceBombProfiles.bombs.find((item) => item.id === profileSelect.value) ?? null;
     const R = zonesForBomb(profile, bomb.yieldKt).radiiM;
     const radiusM = Math.max(R.light * 1.25, R.fireball * 1.6, 1500);
-    viewer.camera.flyToBoundingSphere(
-      new Cesium.BoundingSphere(Cesium.Cartesian3.fromDegrees(lon, lat, 0), radiusM),
-      {
-        duration: 2.6,
-        offset: new Cesium.HeadingPitchRange(0, Cesium.Math.toRadians(-56), fitRange(radiusM)),
-      },
-    );
+    setObserverCameraMode(lon, lat, radiusM, 'overview', 2.6);
   };
 
   const flyToCity = (city) => frameBlast(city[2], city[1]);
@@ -273,10 +304,7 @@ export function createNuclearRange({ root, viewer, layers, onOpen = () => {}, on
     // Сфера — вокруг реального гриба (высота cloudTop, шляпа capR), а не
     // вокруг высоты облака: иначе кадр выходит в два раза дальше, чем нужно.
     const radius = Math.max(Math.hypot(cloudTop * 0.55, capR * 1.5), 1500);
-    viewer.camera.flyToBoundingSphere(
-      new Cesium.BoundingSphere(Cesium.Cartesian3.fromDegrees(lon, lat, cloudTop * 0.45), radius),
-      { duration: 2.2, offset: new Cesium.HeadingPitchRange(0, Cesium.Math.toRadians(-11), fitRange(radius)) },
-    );
+    setObserverCameraMode(lon, lat, radius, 'cinematic', 2.2);
     return radius;
   };
 
@@ -430,6 +458,7 @@ export function createNuclearRange({ root, viewer, layers, onOpen = () => {}, on
     close,
     destroy() {
       window.removeEventListener(SHAME_EVENT, onShame);
+      cameraController?.cancelTransition();
       handler.destroy();
       clearTimeout(toastTimer);
       root.classList.remove('k-cinema');
